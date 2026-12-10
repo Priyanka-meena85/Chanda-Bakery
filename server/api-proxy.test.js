@@ -33,7 +33,8 @@ test("Vercel API proxy forwards API requests and same-origin auth headers", asyn
 
     assert.equal(upstream.url, "https://chanda-api.onrender.com/api/admin/analytics?days=30");
     assert.equal(upstream.options.headers.get("cookie"), "chanda_csrf=token");
-    assert.equal(upstream.options.headers.get("origin"), "https://chanda-bakery.vercel.app");
+    assert.equal(upstream.options.headers.get("origin"), null);
+    assert.equal(upstream.options.headers.get("x-chanda-proxy-host"), "chanda-bakery.vercel.app");
     assert.equal(upstream.options.headers.get("x-csrf-token"), "token");
     assert.equal(upstream.options.headers.get("x-chanda-proxy-token"), "private-proxy-secret");
     assert.equal(upstream.options.headers.get("x-forwarded-for"), "203.0.113.10");
@@ -189,6 +190,18 @@ test("Vercel API proxy blocks mismatched origins and edge-caches public catalog 
       headers: { Origin: "https://evil.example" }
     }));
     assert.equal(evil.status, 403);
+
+    const forwarded = await proxy.fetch(new Request("https://internal-vercel-fn.local/api/auth/register", {
+      method: "POST",
+      headers: {
+        Origin: "https://chanda-bakery.vercel.app",
+        "X-Forwarded-Host": "chanda-bakery.vercel.app",
+        "X-Forwarded-Proto": "https"
+      }
+    }));
+    assert.equal(forwarded.status, 200);
+    assert.equal(capturedHeaders.get("x-chanda-proxy-host"), "chanda-bakery.vercel.app");
+    assert.equal(capturedHeaders.get("origin"), null);
 
     const catalog = await proxy.fetch(new Request("https://chanda-bakery-preview.vercel.app/api/products"));
     assert.equal(catalog.status, 200);

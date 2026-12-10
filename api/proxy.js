@@ -36,8 +36,15 @@ export default {
     }
 
     const incomingUrl = new URL(request.url);
+    const forwardedHost = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
+    const forwardedProto = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
+    const effectiveHost = forwardedHost || incomingUrl.host;
+    const allowedRequestOrigins = new Set([incomingUrl.origin]);
+    if (forwardedHost) {
+      allowedRequestOrigins.add(`${forwardedProto === "http" ? "http" : "https"}://${forwardedHost}`);
+    }
     const requestOrigin = request.headers.get("origin");
-    if (requestOrigin && requestOrigin !== incomingUrl.origin) {
+    if (requestOrigin && !allowedRequestOrigins.has(requestOrigin)) {
       return proxyError(403, "This request origin is not allowed.");
     }
     const rewrittenPath = incomingUrl.searchParams.get("__bakery_path");
@@ -57,11 +64,11 @@ export default {
 
     const upstreamUrl = new URL(targetPath + incomingUrl.search, backendOrigin.origin);
     const headers = new Headers();
-    for (const name of ["accept", "content-type", "cookie", "origin", "x-csrf-token"]) {
+    for (const name of ["accept", "content-type", "cookie", "x-csrf-token"]) {
       const value = request.headers.get(name);
       if (value) headers.set(name, value);
     }
-    headers.set("x-chanda-proxy-host", incomingUrl.host);
+    headers.set("x-chanda-proxy-host", effectiveHost);
     const clientIp = request.headers.get("x-forwarded-for") || request.headers.get("x-real-ip");
     if (clientIp) headers.set("x-forwarded-for", clientIp);
     headers.set("x-chanda-proxy-token", proxyToken);

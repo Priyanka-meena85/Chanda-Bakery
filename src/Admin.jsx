@@ -38,10 +38,7 @@ export default function Admin({ products }) {
     Promise.all([
       api("/api/auth/status"),
       api("/api/auth/mfa/pending"),
-      api("/api/auth/me").catch((err) => {
-        if (err.message === "Please sign in to continue.") return null;
-        throw err;
-      })
+      api("/api/auth/session").catch(() => ({ user: null }))
     ]).then(([status, pendingMfa, session]) => {
       if (!active) return;
       setSetupRequired(status.setupRequired);
@@ -468,7 +465,7 @@ function TeamAuth({ setupRequired, mode, setMode, form, setForm, onSubmit, error
         {error && <div className="form-error" role="alert">{error}</div>}
         <button disabled={busy || code.length !== 6 || (mfaStep === "setup" && !enrollment)} className="button button-primary button-full">{busy ? "Verifying…" : mfaStep === "setup" ? "Enable verification" : "Verify and continue"} <ArrowRight size={16} /></button>
       </form> : <form onSubmit={onSubmit}>
-        {isSignup && <>
+        {isSignup && <div className="auth-two-col">
           <label>Account role
             <select value={form.role} onChange={(event) => set("role", event.target.value)}>
               <option value="owner">Owner{setupRequired ? " (first owner activates immediately)" : " (requires owner approval)"}</option>
@@ -476,7 +473,7 @@ function TeamAuth({ setupRequired, mode, setMode, form, setForm, onSubmit, error
             </select>
           </label>
           <label>Your name<input required minLength="2" maxLength="80" autoComplete="name" value={form.name} onChange={(event) => set("name", event.target.value)} placeholder="Your name" /></label>
-        </>}
+        </div>}
         <label>Email (Login ID)<input required type="email" autoComplete="email" maxLength="254" value={form.email} onChange={(event) => set("email", event.target.value)} placeholder="you@example.com" /></label>
         <label>Password<PasswordInput autoComplete={isSignup ? "new-password" : "current-password"} minLength={isSignup ? "8" : "1"} value={form.password} onChange={(event) => set("password", event.target.value)} placeholder={isSignup ? "At least 8 characters" : "Your password"} /></label>
         {error && <div className="form-error" role="alert">{error}</div>}

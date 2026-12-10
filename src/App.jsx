@@ -815,7 +815,7 @@ function App() {
     localStorage.removeItem("chanda-customer");
     syncCatalog();
     if (!admin && !account) {
-      api("/api/auth/me").then(({ user }) => {
+      api("/api/auth/session").then(({ user }) => {
         if (user?.role === "customer") setCurrentCustomer(user);
       }).catch(() => {});
     }

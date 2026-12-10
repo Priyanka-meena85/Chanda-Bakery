@@ -323,6 +323,19 @@ function sessionToken(request) {
   return request.cookies?.chanda_session;
 }
 
+function optionalSessionUser(request) {
+  try {
+    const token = sessionToken(request);
+    if (!token) return null;
+    const claims = jwt.verify(token, jwtSecret);
+    const user = findUserById(Number(claims.sub));
+    if (!user || user.approval_status !== "approved") return null;
+    return { id: user.id, name: user.name, email: user.email, role: user.role };
+  } catch {
+    return null;
+  }
+}
+
 function getPreAuthUser(request, flow) {
   const cookieName = flow === "setup" ? "chanda_mfa_setup" : "chanda_mfa_challenge";
   let claims;
@@ -408,6 +421,9 @@ app.get("/api/orders/track", trackLimiter, (request, response) => {
 });
 app.get("/api/auth/status", (_request, response) => response.json({
   setupRequired: countOwners() === 0
+}));
+app.get("/api/auth/session", (request, response) => response.json({
+  user: optionalSessionUser(request)
 }));
 app.get("/api/auth/mfa/pending", (request, response) => {
   const setupUser = getPreAuthUser(request, "setup");

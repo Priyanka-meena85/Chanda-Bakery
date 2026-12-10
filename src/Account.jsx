@@ -20,8 +20,8 @@ export default function CustomerAccount() {
 
   useEffect(() => {
     let active = true;
-    api("/api/auth/me").then(({ user: currentUser }) => {
-      if (!active) return;
+    api("/api/auth/session").then(({ user: currentUser }) => {
+      if (!active || !currentUser) return;
       setUser(currentUser);
       setOwnerSession(["owner", "staff"].includes(currentUser.role));
       setAuthenticated(currentUser.role === "customer");
