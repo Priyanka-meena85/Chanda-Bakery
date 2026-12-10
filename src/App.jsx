@@ -44,6 +44,7 @@ function Shop({ products, onOrderPlaced }) {
     return categoryMatches && product.name.toLowerCase().includes(search.toLowerCase());
   }), [category, products, search]);
   const cartTotal = cart.reduce((total, item) => total + item.price * item.quantity, 0);
+  const featuredProduct = products.find((product) => product.featured && product.halfPrice) || products.find((product) => product.halfPrice);
   const addToCart = (product, weight) => {
     const price = weight === "0.5kg" ? product.halfPrice : product.kiloPrice;
     if (!price) return;
@@ -79,7 +80,7 @@ function Shop({ products, onOrderPlaced }) {
       <header className="site-header">
         <Brand />
         <nav className="main-nav" aria-label="Main navigation">
-          <a className="nav-active" href="#home">Home</a><a href="#menu">Our cakes</a><a href="#story">Our story</a><a href="#visit">Find us</a>
+          <a className="nav-active" href="#home">Home</a><a href="#menu">Our cakes</a><a href="#how-to-order">How to order</a><a href="#story">Our story</a><a href="#faq">FAQs</a><a href="#visit">Find us</a>
         </nav>
         <div className="header-actions">
           <a className="text-link admin-link" href="/admin">Bakery team <ArrowUpRight size={14} /></a>
@@ -105,6 +106,11 @@ function Shop({ products, onOrderPlaced }) {
           <div className="hero-art" onPointerMove={handleHeroTilt} onPointerLeave={resetHeroTilt}>
             <div className="hero-orbit orbit-one" /><div className="hero-orbit orbit-two" />
             <div className="hero-image-frame"><img src="/chanda-logo.png" alt="Chanda Bakery's baker, proudly holding a celebration cake" /></div>
+            {featuredProduct && <a className="hero-featured-card" href="#menu">
+              <img src={featuredProduct.imageUrl} alt="" />
+              <span><small>BAKERY FAVOURITE</small><strong>{featuredProduct.name}</strong><em>From {money(featuredProduct.halfPrice)} · ½ kg</em></span>
+              <ArrowUpRight size={16} />
+            </a>}
             <div className="hero-sticker"><span>♡</span><small>BAKED WITH</small><strong>LOVE</strong></div>
             <div className="hero-caption"><CakeSlice size={16} /> A little sweetness goes a long way</div>
           </div>
@@ -115,6 +121,19 @@ function Shop({ products, onOrderPlaced }) {
           <div><span className="promise-icon"><CakeSlice size={18} /></span><span><strong>Baked fresh</strong><small>Made for your moment</small></span></div>
           <div><span className="promise-icon"><Heart size={18} /></span><span><strong>Made with love</strong><small>From our family to yours</small></span></div>
           <div><span className="promise-icon"><MapPin size={18} /></span><span><strong>Proudly local</strong><small>Dibiyapur, Uttar Pradesh</small></span></div>
+        </section>
+
+        <section className="order-guide section-wrap" id="how-to-order">
+          <div className="order-guide-heading">
+            <div className="eyebrow"><span className="eyebrow-line" /> A LITTLE CELEBRATION, MADE SIMPLE</div>
+            <h2>Your cake is just<br /><em>a few sweet steps away.</em></h2>
+          </div>
+          <div className="order-steps">
+            <article className="order-step"><span className="order-step-number">01</span><span className="order-step-icon"><CakeSlice size={20} /></span><h3>Find your favourite</h3><p>Browse the menu and choose a cake and size for your celebration.</p></article>
+            <article className="order-step"><span className="order-step-number">02</span><span className="order-step-icon"><ShoppingBag size={20} /></span><h3>Place your order</h3><p>Add it to your bag and share the details at checkout.</p></article>
+            <article className="order-step"><span className="order-step-number">03</span><span className="order-step-icon"><Phone size={20} /></span><h3>We'll confirm together</h3><p>Our bakery team will call to confirm your order and collection or delivery details.</p></article>
+          </div>
+          <a className="order-guide-link" href="#menu">Explore the cake menu <ArrowRight size={15} /></a>
         </section>
 
         <section className="menu-section section-wrap" id="menu">
@@ -138,6 +157,47 @@ function Shop({ products, onOrderPlaced }) {
         <section className="story-section" id="story">
           <div className="story-art"><div className="story-photo"><img src="https://images.unsplash.com/photo-1557308536-ee471ef2c390?auto=format&fit=crop&w=1100&q=85" alt="A freshly decorated cake made for sharing" loading="lazy" /></div><div className="story-note"><span>✳</span> A LITTLE MORE<br />LOVE IN EVERY<br />LAYER.</div></div>
           <div className="story-copy"><div className="eyebrow"><span className="eyebrow-line" /> FROM OUR OVEN, WITH LOVE</div><h2>Some things just<br />taste like <em>together.</em></h2><p>At Chanda Bakery, we believe the best part of a cake is the people gathered around it. We're a neighbourhood bakery in Dibiyapur, making the classics you love and the memories you keep.</p><a className="button button-outline" href={`https://wa.me/${phoneNumber.replace("+", "")}`} target="_blank" rel="noreferrer">Tell us what you're celebrating <ArrowRight size={16} /></a></div>
+        </section>
+
+        <section className="faq-section" id="faq">
+          <div className="faq-layout section-wrap">
+            <div className="faq-intro">
+              <div className="eyebrow"><span className="eyebrow-line" /> GOOD TO KNOW</div>
+              <h2>A few helpful<br /><em>little answers.</em></h2>
+              <p>Here are a few things people often ask. If you need a hand with something else, we're just a message away.</p>
+              <a className="button button-outline" href={`https://wa.me/${phoneNumber.replace("+", "")}`} target="_blank" rel="noreferrer">Ask us on WhatsApp <ArrowUpRight size={15} /></a>
+            </div>
+            <div className="faq-list">
+              <details className="faq-item" open>
+                <summary>How do I place an order?<ChevronDown size={17} /></summary>
+                <p>Choose a cake and size from the menu, add it to your bag, and check out. Our team will call to confirm your order details and timing.</p>
+              </details>
+              <details className="faq-item">
+                <summary>What sizes and prices are available?<ChevronDown size={17} /></summary>
+                <p>Menu prices are shown for ½ kg and 1 kg cakes. Dry cakes are listed as price on enquiry, so please contact us for current pricing.</p>
+              </details>
+              <details className="faq-item">
+                <summary>Can I request a custom cake or design?<ChevronDown size={17} /></summary>
+                <p>Tell us the date, size, and design inspiration on WhatsApp. The bakery team will confirm what's possible and share a quote.</p>
+              </details>
+              <details className="faq-item">
+                <summary>Do you offer pickup and delivery?<ChevronDown size={17} /></summary>
+                <p>Checkout offers both options. We confirm delivery availability and timing directly, so message us before ordering if you have a specific time in mind.</p>
+              </details>
+              <details className="faq-item">
+                <summary>How does payment work?<ChevronDown size={17} /></summary>
+                <p>You can select cash or UPI at checkout. Payment is arranged directly with the bakery; the website does not process online payments.</p>
+              </details>
+              <details className="faq-item">
+                <summary>Where can I find you, and when are you open?<ChevronDown size={17} /></summary>
+                <p>We're at 1369, Nehru Kunj, Gail Gaon, Dibiyapur, Uttar Pradesh 206244. <a href={directionsUrl} target="_blank" rel="noreferrer">Get directions</a>, check <a href={googleListingUrl} target="_blank" rel="noreferrer">today's hours on Google</a>, or call <a href={`tel:${phoneNumber}`}>+91 81930 83083</a>.</p>
+              </details>
+              <details className="faq-item">
+                <summary>Can you confirm ingredients or allergens?<ChevronDown size={17} /></summary>
+                <p>We don't have verified ingredient and allergen details for every cake yet. Please call us before ordering so the bakery team can check with the baker.</p>
+              </details>
+            </div>
+          </div>
         </section>
 
         <section className="visit-section section-wrap" id="visit">
