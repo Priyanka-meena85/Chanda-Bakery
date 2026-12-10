@@ -3,11 +3,15 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { spawn, spawnSync } from "node:child_process";
 
+const serverModuleUrl = pathToFileURL(path.join(process.cwd(), "server", "index.js")).href;
+const isolatedCwd = os.tmpdir();
+
 test("server refuses the known development JWT secret before starting", () => {
-  const result = spawnSync(process.execPath, ["--input-type=module", "-e", 'import("./server/index.js")'], {
-    cwd: process.cwd(),
+  const result = spawnSync(process.execPath, ["--input-type=module", "-e", `import(${JSON.stringify(serverModuleUrl)})`], {
+    cwd: isolatedCwd,
     env: { ...process.env, JWT_SECRET: "development-only-not-for-production" },
     encoding: "utf8"
   });
@@ -19,8 +23,8 @@ test("server refuses the known development JWT secret before starting", () => {
 test("server refuses a missing JWT secret before starting", () => {
   const environment = { ...process.env };
   delete environment.JWT_SECRET;
-  const result = spawnSync(process.execPath, ["--input-type=module", "-e", 'import("./server/index.js")'], {
-    cwd: process.cwd(),
+  const result = spawnSync(process.execPath, ["--input-type=module", "-e", `import(${JSON.stringify(serverModuleUrl)})`], {
+    cwd: isolatedCwd,
     env: environment,
     encoding: "utf8"
   });
