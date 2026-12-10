@@ -1,12 +1,19 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft, ArrowRight, BadgeCheck, BarChart3, CakeSlice, Check,
-  ChevronDown, ChevronRight, CreditCard, DoorOpen, Filter, MapPin,
+  ChevronDown, ChevronRight, CreditCard, DoorOpen, Download, Filter, MapPin,
   MessageCircle, Minus, PackageCheck, Pencil, Phone, Plus, Save,
   Search, Settings2, ShieldCheck, ShoppingBag, Sparkles, Store, Users, X
 } from "lucide-react";
 import { api } from "./api.js";
+import { downloadCsv } from "./csv.js";
 import { Brand, PasswordInput, minimumIndiaDateTime, money, nextStatus, statusNames } from "./shared.jsx";
+
+const CUSTOMER_MESSAGE_TEMPLATES = [
+  { id: "ready", label: "Order ready", text: "Hi! Your order from Chanda Bakery is ready for pickup." },
+  { id: "thanks", label: "Thank you", text: "Thank you for ordering from Chanda Bakery! We hope you loved it." },
+  { id: "winback", label: "We miss you", text: "It's been a while! Come celebrate your next occasion with Chanda Bakery." }
+];
 
 export default function Admin({ products }) {
   const [authenticated, setAuthenticated] = useState(false);
@@ -24,6 +31,7 @@ export default function Admin({ products }) {
   const [orders, setOrders] = useState([]);
   const [applications, setApplications] = useState([]);
   const [teamRequests, setTeamRequests] = useState([]);
+  const [staff, setStaff] = useState([]);
   const [stats, setStats] = useState(null);
   const [analytics, setAnalytics] = useState(null);
   const [adminProducts, setAdminProducts] = useState([]);
@@ -91,16 +99,18 @@ export default function Admin({ products }) {
         baseRequests.push(
           api("/api/admin/owner-applications"),
           api("/api/admin/team-requests"),
-          api("/api/admin/analytics?days=30")
+          api("/api/admin/analytics?days=30"),
+          api("/api/admin/staff")
         );
       }
-      const [orderData, statsData, productData, applicationData = [], teamData = [], analyticsData = null] = await Promise.all(baseRequests);
+      const [orderData, statsData, productData, applicationData = [], teamData = [], analyticsData = null, staffData = []] = await Promise.all(baseRequests);
       setOrders(orderData);
       setStats(statsData);
       setAdminProducts(productData);
       setApplications(applicationData);
       setTeamRequests(teamData);
       setAnalytics(analyticsData);
+      setStaff(staffData);
     } catch (err) {
       setError(err.message);
       if (err.message.includes("sign in") || err.message.includes("owner") || err.message.includes("staff")) setAuthenticated(false);
@@ -222,6 +232,7 @@ export default function Admin({ products }) {
       setTeamRequests([]);
       setAnalytics(null);
       setAdminProducts([]);
+      setStaff([]);
       setView("overview");
     } catch (requestError) {
       setError(requestError.message);
@@ -256,12 +267,12 @@ export default function Admin({ products }) {
       <div className="admin-content">
         {error && <div className="admin-error" role="alert">{error}<button onClick={() => setError("")}><X size={15} /></button></div>}
         {message && <div className="admin-toast"><Check size={15} />{message}</div>}
-        {view === "overview" && <Overview stats={stats} analytics={analytics} orders={orders} setView={setView} loading={loading} isOwner={isOwner} />}
+        {view === "overview" && <Overview stats={stats} analytics={analytics} orders={orders} setView={setView} loading={loading} isOwner={isOwner} pendingAccessCount={pendingAccessCount} staffCount={staff.length} />}
         {view === "analytics" && isOwner && <AnalyticsView />}
         {view === "orders" && <OrdersView orders={filteredOrders} statusFilter={statusFilter} setStatusFilter={setStatusFilter} onAdvance={updateStatus} loading={loading} onRefresh={refresh} />}
         {view === "customers" && <CustomersView />}
         {view === "pos" && <PosView products={products} onCreated={async () => { await refresh(); setView("orders"); setMessage("Your counter order was added to the order board."); window.setTimeout(() => setMessage(""), 2600); }} />}
-        {view === "applications" && isOwner && <TeamAccessView teamRequests={teamRequests} onReviewTeam={reviewTeamRequest} applications={applications} onReviewApplication={reviewApplication} />}
+        {view === "applications" && isOwner && <TeamAccessView teamRequests={teamRequests} onReviewTeam={reviewTeamRequest} applications={applications} onReviewApplication={reviewApplication} staff={staff} />}
         {view === "menu" && <MenuView products={adminProducts} onProductsUpdated={setAdminProducts} isOwner={isOwner} />}
         {view === "settings" && isOwner && <OperationsSettingsView />}
       </div>
@@ -320,6 +331,9 @@ function AnalyticsView() {
 function CustomersView() {
   const [query, setQuery] = useState("");
   const [search, setSearch] = useState("");
+  const [tag, setTag] = useState("");
+  const [sort, setSort] = useState("lastOrderAt");
+  const [dir, setDir] = useState("desc");
   const [customers, setCustomers] = useState([]);
   const [selected, setSelected] = useState(null);
   const [notes, setNotes] = useState("");
@@ -327,18 +341,28 @@ function CustomersView() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const loadCustomers = useCallback(async (value = "") => {
+  const [selectedIds, setSelectedIds] = useState(() => new Set());
+  const [bulkTag, setBulkTag] = useState("");
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [templateId, setTemplateId] = useState(CUSTOMER_MESSAGE_TEMPLATES[0].id);
+  const loadCustomers = useCallback(async (overrides = {}) => {
     setLoading(true);
     setError("");
     try {
-      const result = await api(`/api/admin/customers?search=${encodeURIComponent(value)}`);
+      const params = new URLSearchParams({
+        search: overrides.search ?? search,
+        tag: overrides.tag ?? tag,
+        sort: overrides.sort ?? sort,
+        dir: overrides.dir ?? dir
+      });
+      const result = await api(`/api/admin/customers?${params.toString()}`);
       setCustomers(result);
     } catch (requestError) {
       setError(requestError.message);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [search, tag, sort, dir]);
   useEffect(() => { loadCustomers(); }, [loadCustomers]);
   const openCustomer = async (customer) => {
     setSelected({ customer, orders: [] });
@@ -362,25 +386,109 @@ function CustomersView() {
       setSelected((current) => ({ ...current, customer: response.customer }));
       setNotice("Customer notes saved.");
       window.setTimeout(() => setNotice(""), 2200);
-      await loadCustomers(search);
+      await loadCustomers();
     } catch (requestError) {
       setError(requestError.message);
     }
   };
+  const toggleSelected = (id) => {
+    setSelectedIds((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+  };
+  const runBulkTag = async (action) => {
+    if (!bulkTag.trim()) return;
+    setBulkBusy(true);
+    setError("");
+    try {
+      await api("/api/admin/customers/bulk-tag", {
+        method: "POST",
+        body: JSON.stringify({ ids: [...selectedIds], tag: bulkTag.trim(), action })
+      });
+      setNotice(`Tag ${action === "add" ? "added to" : "removed from"} ${selectedIds.size} customer${selectedIds.size === 1 ? "" : "s"}.`);
+      window.setTimeout(() => setNotice(""), 2200);
+      setSelectedIds(new Set());
+      setBulkTag("");
+      await loadCustomers();
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+  const exportCustomersCsv = () => {
+    downloadCsv(
+      `chanda-bakery-customers-${new Date().toISOString().slice(0, 10)}.csv`,
+      ["Name", "Phone", "Email", "Tags", "Orders", "Lifetime value", "Last order"],
+      customers.map((item) => [item.name, item.phone, item.email || "", item.tags.join("; "), item.orderCount, item.lifetimeValue, item.lastOrderAt || ""])
+    );
+  };
+  const availableTags = useMemo(() => [...new Set(customers.flatMap((item) => item.tags))].sort(), [customers]);
   const customer = selected?.customer;
   const contactDigits = customer?.phone.replace(/\D/g, "");
+  const favouriteItems = useMemo(() => {
+    const counts = new Map();
+    for (const order of selected?.orders || []) {
+      for (const item of order.items) counts.set(item.product_name, (counts.get(item.product_name) || 0) + item.quantity);
+    }
+    return [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5);
+  }, [selected]);
+  const orderTrend = useMemo(() => {
+    const now = Date.now();
+    const within = (days) => (selected?.orders || []).filter((order) => now - new Date(order.created_at).getTime() < days * 86400000 && order.status !== "cancelled").length;
+    return { last30: within(30), prior30: within(60) - within(30) };
+  }, [selected]);
+  const activeTemplate = CUSTOMER_MESSAGE_TEMPLATES.find((item) => item.id === templateId) || CUSTOMER_MESSAGE_TEMPLATES[0];
   return <>
-    <div className="admin-page-heading"><div><span className="eyebrow">PEOPLE BEHIND THE CELEBRATIONS</span><h1>Customer book</h1><p>Order history and useful notes, kept together for thoughtful manual follow-up.</p></div><span className="menu-count">{customers.length} CUSTOMERS</span></div>
+    <div className="admin-page-heading"><div><span className="eyebrow">PEOPLE BEHIND THE CELEBRATIONS</span><h1>Customer book</h1><p>Order history and useful notes, kept together for thoughtful manual follow-up.</p></div><div className="admin-page-actions"><button className="button button-outline" onClick={exportCustomersCsv} disabled={!customers.length}><Download size={14} /> Export CSV</button><span className="menu-count">{customers.length} CUSTOMERS</span></div></div>
     {error && <div className="admin-error" role="alert">{error}<button onClick={() => setError("")}><X size={15} /></button></div>}
     {notice && <div className="account-notice"><Check size={15} />{notice}</div>}
     <div className="crm-layout">
       <section className="crm-list-panel">
-        <form className="crm-search" onSubmit={(event) => { event.preventDefault(); setSearch(query); loadCustomers(query); }}><label className="search-field"><Search size={16} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search name, phone or email" /></label><button className="button button-outline">Search</button></form>
-        <div className="crm-customer-list">{loading ? <div className="table-state"><span className="loader" />Loading customers...</div> : customers.map((item) => <button className={`crm-customer-row ${customer?.id === item.id ? "selected" : ""}`} key={item.id} onClick={() => openCustomer(item)}><span className="crm-avatar">{item.name.slice(0, 1).toUpperCase()}</span><span className="crm-customer-name"><strong>{item.name}</strong><small>{item.phone} · {item.orderCount} orders</small></span><b>{money(item.lifetimeValue)}</b></button>)}{!loading && customers.length === 0 && <div className="crm-empty"><Users size={23} /><strong>No customers found</strong><span>Customers appear here after their first order.</span></div>}</div>
+        <form className="crm-search" onSubmit={(event) => { event.preventDefault(); setSearch(query); loadCustomers({ search: query }); }}><label className="search-field"><Search size={16} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search name, phone or email" /></label><button className="button button-outline">Search</button></form>
+        <div className="crm-filters-bar">
+          <select value={tag} onChange={(event) => { setTag(event.target.value); loadCustomers({ tag: event.target.value }); }}>
+            <option value="">All tags</option>
+            {availableTags.map((item) => <option key={item} value={item}>{item}</option>)}
+          </select>
+          <select value={sort} onChange={(event) => { setSort(event.target.value); loadCustomers({ sort: event.target.value }); }}>
+            <option value="lastOrderAt">Last order</option>
+            <option value="name">Name</option>
+            <option value="orderCount">Orders</option>
+            <option value="lifetimeValue">Lifetime value</option>
+          </select>
+          <button type="button" className="button button-outline" onClick={() => { const next = dir === "asc" ? "desc" : "asc"; setDir(next); loadCustomers({ dir: next }); }}>{dir === "asc" ? "↑ Asc" : "↓ Desc"}</button>
+        </div>
+        {selectedIds.size > 0 && <div className="crm-bulk-toolbar">
+          <span>{selectedIds.size} selected</span>
+          <input value={bulkTag} onChange={(event) => setBulkTag(event.target.value)} placeholder="Tag name" maxLength={30} />
+          <button type="button" className="button button-outline" disabled={!bulkTag.trim() || bulkBusy} onClick={() => runBulkTag("add")}>Add tag</button>
+          <button type="button" className="button button-outline" disabled={!bulkTag.trim() || bulkBusy} onClick={() => runBulkTag("remove")}>Remove tag</button>
+          <button type="button" className="button button-quiet" onClick={() => setSelectedIds(new Set())}>Clear selection</button>
+        </div>}
+        <div className="crm-customer-list">{loading ? <div className="table-state"><span className="loader" />Loading customers...</div> : customers.map((item) => <button className={`crm-customer-row ${customer?.id === item.id ? "selected" : ""}`} key={item.id} onClick={() => openCustomer(item)}><label className="crm-row-select" onClick={(event) => event.stopPropagation()}><input type="checkbox" checked={selectedIds.has(item.id)} onChange={() => toggleSelected(item.id)} /></label><span className="crm-avatar">{item.name.slice(0, 1).toUpperCase()}</span><span className="crm-customer-name"><strong>{item.name}</strong><small>{item.phone} · {item.orderCount} orders</small></span><b>{money(item.lifetimeValue)}</b></button>)}{!loading && customers.length === 0 && <div className="crm-empty"><Users size={23} /><strong>No customers found</strong><span>Customers appear here after their first order.</span></div>}</div>
       </section>
       {customer ? <section className="crm-detail-panel">
-        <div className="crm-profile-heading"><span className="crm-avatar large">{customer.name.slice(0, 1).toUpperCase()}</span><div><h2>{customer.name}</h2><p>{customer.email || "No email recorded"}</p></div><div className="crm-contact-actions"><a className="button button-outline" href={`tel:${customer.phone}`}><Phone size={14} /> Call</a>{contactDigits?.length >= 7 && <a className="button button-outline" href={`https://wa.me/${contactDigits}`} target="_blank" rel="noreferrer"><MessageCircle size={14} /> WhatsApp</a>}</div></div>
+        <div className="crm-profile-heading"><span className="crm-avatar large">{customer.name.slice(0, 1).toUpperCase()}</span><div><h2>{customer.name}</h2><p>{customer.email || "No email recorded"}</p></div><div className="crm-contact-actions"><a className="button button-outline" href={`tel:${customer.phone}`}><Phone size={14} /> Call</a></div></div>
         <div className="crm-metrics"><span><strong>{customer.orderCount}</strong><small>Orders</small></span><span><strong>{money(customer.lifetimeValue)}</strong><small>Lifetime value</small></span><span><strong>{customer.lastOrderAt ? new Date(customer.lastOrderAt).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "—"}</strong><small>Last order</small></span></div>
+        <section className="analytics-panel">
+          <div className="analytics-panel-heading"><div><h2>Favourite items</h2><p>Most ordered by this customer</p></div></div>
+          {favouriteItems.length ? favouriteItems.map(([name, quantity]) => <div className="analytics-list-row" key={name}><span><strong>{name}</strong></span><b>{quantity}×</b></div>) : <p className="analytics-empty">No linked orders yet.</p>}
+        </section>
+        <section className="analytics-panel">
+          <div className="analytics-panel-heading"><div><h2>Recent trend</h2><p>Orders placed, excluding cancellations</p></div></div>
+          <div className="analytics-list-row"><span><strong>Last 30 days</strong></span><b>{orderTrend.last30}</b></div>
+          <div className="analytics-list-row"><span><strong>Prior 30 days</strong></span><b>{orderTrend.prior30}</b></div>
+        </section>
+        <div className="crm-contact-actions crm-message-actions">
+          <select value={templateId} onChange={(event) => setTemplateId(event.target.value)}>
+            {CUSTOMER_MESSAGE_TEMPLATES.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+          </select>
+          {contactDigits?.length >= 7 && <a className="button button-outline" href={`https://wa.me/${contactDigits}?text=${encodeURIComponent(activeTemplate.text)}`} target="_blank" rel="noreferrer"><MessageCircle size={14} /> WhatsApp</a>}
+          <a className="button button-outline" href={`sms:${customer.phone}?body=${encodeURIComponent(activeTemplate.text)}`}><Phone size={14} /> SMS</a>
+        </div>
         <form className="crm-notes-form" onSubmit={saveCustomer}><label>Team notes<textarea rows="3" maxLength="2000" value={notes} onChange={(event) => setNotes(event.target.value)} placeholder="Remember a favourite flavour or useful order detail..." /></label><label>Tags <span>(comma separated)</span><input value={tags} onChange={(event) => setTags(event.target.value)} placeholder="Regular, birthday, custom cake" /></label><button className="button button-primary"><Save size={14} /> Save customer notes</button></form>
         <div className="crm-order-history"><h3>Order history</h3>{selected.orders.length ? selected.orders.map((order) => <article className="crm-order-row" key={order.id}><div><strong>{order.public_id}</strong><small>{new Date(order.created_at).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })} · {order.items.map((item) => `${item.product_name} (${item.weight})`).join(", ")}</small></div><span className={`status-pill status-${order.status}`}>{statusNames[order.status]}</span><b>{money(order.total)}</b></article>) : <p className="analytics-empty">No linked orders yet.</p>}</div>
       </section> : <section className="crm-detail-panel crm-detail-empty"><Users size={27} /><strong>Choose a customer</strong><span>Open a profile to see order history and save helpful notes.</span></section>}
@@ -493,7 +601,7 @@ function TeamAuth({ setupRequired, mode, setMode, form, setForm, onSubmit, error
   </div>;
 }
 
-function TeamAccessView({ teamRequests, onReviewTeam, applications, onReviewApplication }) {
+function TeamAccessView({ teamRequests, onReviewTeam, applications, onReviewApplication, staff }) {
   const totalPending = teamRequests.length + applications.length;
   return <>
     <div className="admin-page-heading">
@@ -513,12 +621,35 @@ function TeamAccessView({ teamRequests, onReviewTeam, applications, onReviewAppl
         <div className="application-actions"><button className="button button-outline" onClick={() => onReviewApplication(application, "rejected")}>Decline</button><button className="button button-primary" onClick={() => onReviewApplication(application, "approved")}><Check size={15} /> Approve owner access</button></div>
       </article>)}
     </div>}
+    <div className="admin-section-heading"><div><h2>Staff directory</h2><p>Everyone with bakery workspace access today.</p></div></div>
+    <div className="orders-table-wrap"><table className="orders-table">
+      <thead><tr><th>NAME</th><th>ROLE</th><th>STATUS</th><th>ORDERS HANDLED</th><th>JOINED</th></tr></thead>
+      <tbody>{staff.map((member) => <tr key={member.id}>
+        <td><strong>{member.name}</strong><small>{member.email}</small></td>
+        <td className="capitalize">{member.role}</td>
+        <td><span className={`status-pill status-${member.approval_status}`}>{member.approval_status}</span></td>
+        <td>{member.orders_handled}</td>
+        <td>{new Date(member.created_at).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}</td>
+      </tr>)}</tbody>
+    </table></div>
   </>;
 }
 
-function Overview({ stats, analytics, orders, setView, loading, isOwner }) {
+function Overview({ stats, analytics, orders, setView, loading, isOwner, pendingAccessCount = 0, staffCount = 0 }) {
   const recentOrders = orders.slice(0, 5);
-  return <><div className="admin-page-heading"><div><span className="eyebrow">YOUR LITTLE BAKERY, AT A GLANCE</span><h1>Good day, Chanda <span>✳</span></h1><p>Here's what's happening at the bakery today.</p></div><button className="button button-primary" onClick={() => setView("pos")}><Plus size={16} /> New counter order</button></div><div className="stat-grid">{[[ShoppingBag, "Orders today", stats?.ordersToday ?? "—", "All order channels", "pink"], [CreditCard, "Order value today", stats ? money(stats.orderValueToday) : "—", "Excluding cancelled orders", "cream"], [PackageCheck, "In the kitchen", stats?.activeOrders ?? "—", "Orders to take care of", "sage"], [Users, "Your customers", stats?.totalCustomers ?? "—", "Across all orders", "lavender"]].map(([Icon, title, value, note, tint]) => <div className="stat-card" key={title}><div className={`stat-icon ${tint}`}><Icon size={18} /></div><span className="stat-title">{title}</span><strong>{value}</strong><small>{note}</small></div>)}</div>{isOwner && <><div className="admin-section-heading"><div><h2>Performance · last 30 days</h2><p>Booked sales and customer return rate.</p></div><button className="text-action" onClick={() => setView("analytics")}>Open analytics <ArrowRight size={15} /></button></div><div className="overview-kpi-strip"><div><span>Booked sales</span><strong>{analytics ? money(analytics.summary.bookedSales) : "—"}</strong></div><div><span>Average order value</span><strong>{analytics ? money(analytics.summary.averageOrderValue) : "—"}</strong></div><div><span>Repeat customers</span><strong>{analytics ? `${analytics.summary.repeatCustomerRate}%` : "—"}</strong></div><div><span>Cancelled orders</span><strong>{analytics?.summary.cancelledOrders ?? "—"}</strong></div></div></>}<div className="admin-section-heading"><div><h2>Recent orders</h2><p>A little peek at what's on the table.</p></div><button className="text-action" onClick={() => setView("orders")}>All orders <ArrowRight size={15} /></button></div><div className="orders-table-wrap"><OrderTable orders={recentOrders} loading={loading} compact /></div><div className="admin-note"><Sparkles size={17} /><span><strong>Every order, one place.</strong> Website, walk-in, phone and WhatsApp orders all meet in the same kitchen queue.</span></div></>;
+  return <>
+    <div className="admin-page-heading"><div><span className="eyebrow">YOUR LITTLE BAKERY, AT A GLANCE</span><h1>Good day, Chanda <span>✳</span></h1><p>Here's what's happening at the bakery today.</p></div><button className="button button-primary" onClick={() => setView("pos")}><Plus size={16} /> New counter order</button></div>
+    {isOwner && pendingAccessCount > 0 && <div className="admin-note">
+      <ShieldCheck size={17} />
+      <span><strong>{pendingAccessCount} request{pendingAccessCount === 1 ? "" : "s"} waiting.</strong> Staff sign-ups and owner applications need your review.</span>
+      <button className="text-action" onClick={() => setView("applications")}>Review now <ArrowRight size={15} /></button>
+    </div>}
+    <div className="stat-grid">{[[ShoppingBag, "Orders today", stats?.ordersToday ?? "—", "All order channels", "pink"], [CreditCard, "Order value today", stats ? money(stats.orderValueToday) : "—", "Excluding cancelled orders", "cream"], [PackageCheck, "In the kitchen", stats?.activeOrders ?? "—", "Orders to take care of", "sage"], [Users, "Your customers", stats?.totalCustomers ?? "—", "Across all orders", "lavender"]].map(([Icon, title, value, note, tint]) => <div className="stat-card" key={title}><div className={`stat-icon ${tint}`}><Icon size={18} /></div><span className="stat-title">{title}</span><strong>{value}</strong><small>{note}</small></div>)}</div>
+    {isOwner && <><div className="admin-section-heading"><div><h2>Performance · last 30 days</h2><p>Booked sales and customer return rate.</p></div><button className="text-action" onClick={() => setView("analytics")}>Open analytics <ArrowRight size={15} /></button></div><div className="overview-kpi-strip"><div><span>Booked sales</span><strong>{analytics ? money(analytics.summary.bookedSales) : "—"}</strong></div><div><span>Average order value</span><strong>{analytics ? money(analytics.summary.averageOrderValue) : "—"}</strong></div><div><span>Repeat customers</span><strong>{analytics ? `${analytics.summary.repeatCustomerRate}%` : "—"}</strong></div><div><span>Cancelled orders</span><strong>{analytics?.summary.cancelledOrders ?? "—"}</strong></div></div><p className="overview-team-line">{staffCount} team member{staffCount === 1 ? "" : "s"} with workspace access · <button className="text-action" onClick={() => setView("applications")}>Manage team <ArrowRight size={14} /></button></p></>}
+    <div className="admin-section-heading"><div><h2>Recent orders</h2><p>A little peek at what's on the table.</p></div><button className="text-action" onClick={() => setView("orders")}>All orders <ArrowRight size={15} /></button></div>
+    <div className="orders-table-wrap"><OrderTable orders={recentOrders} loading={loading} compact /></div>
+    <div className="admin-note"><Sparkles size={17} /><span><strong>Every order, one place.</strong> Website, walk-in, phone and WhatsApp orders all meet in the same kitchen queue.</span></div>
+  </>;
 }
 
 function OrdersView({ orders, statusFilter, setStatusFilter, onAdvance, loading, onRefresh }) {

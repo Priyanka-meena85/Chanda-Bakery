@@ -208,7 +208,8 @@ export async function initializeDatabase() {
     delivery_postal_code: "TEXT",
     requested_at: "TEXT",
     requested_service_date: "TEXT",
-    delivery_fee: "INTEGER NOT NULL DEFAULT 0"
+    delivery_fee: "INTEGER NOT NULL DEFAULT 0",
+    handled_by: "INTEGER REFERENCES users(id)"
   };
   for (const [column, definition] of Object.entries(orderMigrations)) {
     if (!orderColumns.includes(column)) {
@@ -218,6 +219,7 @@ export async function initializeDatabase() {
   }
   database.run("CREATE INDEX IF NOT EXISTS orders_requested_date_idx ON orders(requested_service_date)");
   database.run("CREATE INDEX IF NOT EXISTS orders_customer_id_idx ON orders(customer_id)");
+  database.run("CREATE INDEX IF NOT EXISTS orders_handled_by_idx ON orders(handled_by)");
 
   const settings = row("SELECT setting_value FROM business_settings WHERE setting_key = 'operations'");
   if (!settings) {
@@ -492,12 +494,15 @@ export function createOrder({
   }
 }
 
-export function updateOrderStatus(id, status) {
+export function updateOrderStatus(id, status, handledBy = null) {
   const existing = getOrder(id);
   if (!existing) return null;
   if (!canTransitionOrder(existing.status, status)) return { invalidTransition: true };
   const now = new Date().toISOString();
-  database.run("UPDATE orders SET status = ?, updated_at = ? WHERE id = ? AND status = ?", [status, now, id, existing.status]);
+  database.run(
+    "UPDATE orders SET status = ?, updated_at = ?, handled_by = ? WHERE id = ? AND status = ?",
+    [status, now, handledBy, id, existing.status]
+  );
   if (database.getRowsModified() === 0) return null;
   persist();
   return row("SELECT * FROM orders WHERE id = ?", [id]);
@@ -537,15 +542,69 @@ const customerSelect = `
          COALESCE(SUM(CASE WHEN orders.status != 'cancelled' THEN orders.total ELSE 0 END), 0) AS lifetime_value
   FROM customers LEFT JOIN orders ON orders.customer_id = customers.id`;
 
-export function listCustomers(search = "") {
+const CUSTOMER_SORT_COLUMNS = {
+  name: "customers.name COLLATE NOCASE",
+  orderCount: "order_count",
+  lifetimeValue: "lifetime_value",
+  lastOrderAt: "last_order_at"
+};
+
+export function listCustomers({ search = "", tag = "", sort = "lastOrderAt", dir = "desc" } = {}) {
   const query = search.trim();
   const pattern = `%${query}%`;
+  const sortColumn = CUSTOMER_SORT_COLUMNS[sort] || CUSTOMER_SORT_COLUMNS.lastOrderAt;
+  const sortDirection = dir === "asc" ? "ASC" : "DESC";
+  const trimmedTag = tag.trim();
+  const havingClause = trimmedTag ? "HAVING customers.tags LIKE ? ESCAPE '\\'" : "";
+  const parameters = [query, pattern, pattern, pattern];
+  if (trimmedTag) {
+    const escapedTag = trimmedTag.replace(/[\\%_]/g, (char) => `\\${char}`);
+    parameters.push(`%"${escapedTag}"%`);
+  }
   return rows(
     `${customerSelect}
      WHERE (? = '' OR customers.name LIKE ? COLLATE NOCASE OR customers.phone LIKE ? OR COALESCE(customers.email, '') LIKE ? COLLATE NOCASE)
-     GROUP BY customers.id ORDER BY last_order_at DESC, customers.name COLLATE NOCASE LIMIT 200`,
-    [query, pattern, pattern, pattern]
+     GROUP BY customers.id
+     ${havingClause}
+     ORDER BY ${sortColumn} ${sortDirection}, customers.name COLLATE NOCASE
+     LIMIT 200`,
+    parameters
   ).map(mapCustomer);
+}
+
+export function bulkUpdateCustomerTags(ids, tag, action) {
+  if (!ids.length) return 0;
+  const placeholders = ids.map(() => "?").join(",");
+  const customers = rows(`SELECT id, tags FROM customers WHERE id IN (${placeholders})`, ids);
+  const now = new Date().toISOString();
+  database.run("BEGIN TRANSACTION");
+  try {
+    for (const customer of customers) {
+      const currentTags = JSON.parse(customer.tags);
+      const nextTags = action === "add"
+        ? [...new Set([...currentTags, tag])].slice(0, 12)
+        : currentTags.filter((existingTag) => existingTag !== tag);
+      database.run("UPDATE customers SET tags = ?, updated_at = ? WHERE id = ?", [JSON.stringify(nextTags), now, customer.id]);
+    }
+    database.run("COMMIT");
+  } catch (error) {
+    database.run("ROLLBACK");
+    throw error;
+  }
+  persist();
+  return customers.length;
+}
+
+export function listStaffDirectory() {
+  return rows(
+    `SELECT users.id, users.name, users.email, users.role, users.approval_status, users.created_at,
+            COUNT(CASE WHEN orders.status != 'cancelled' THEN orders.id END) AS orders_handled
+     FROM users
+     LEFT JOIN orders ON orders.handled_by = users.id
+     WHERE users.role IN ('owner', 'staff') AND users.approval_status != 'rejected'
+     GROUP BY users.id
+     ORDER BY (users.role = 'owner') DESC, users.name COLLATE NOCASE`
+  );
 }
 
 export function getCustomerDetails(id) {

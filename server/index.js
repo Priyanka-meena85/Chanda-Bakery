@@ -14,6 +14,7 @@ import { canTransitionOrder } from "./order-workflow.js";
 import { orderTransitions } from "./order-workflow.js";
 import {
   ADDON_CATALOG,
+  bulkUpdateCustomerTags,
   countOwners,
   createOrder,
   createOwnerApplication,
@@ -37,6 +38,7 @@ import {
   listOrders,
   listPendingTeamUsers,
   listProducts,
+  listStaffDirectory,
   reviewOwnerApplication,
   reviewPendingTeamUser,
   saveBusinessSettings,
@@ -277,6 +279,19 @@ const customerProfileSchema = z.object({
 }).refine((profile) => new Set(profile.tags).size === profile.tags.length, {
   message: "Customer tags must be unique.",
   path: ["tags"]
+});
+
+const customerListQuerySchema = z.object({
+  search: z.string().trim().max(100).optional().default(""),
+  tag: z.string().trim().max(30).optional().default(""),
+  sort: z.enum(["name", "orderCount", "lifetimeValue", "lastOrderAt"]).catch("lastOrderAt"),
+  dir: z.enum(["asc", "desc"]).catch("desc")
+});
+
+const bulkTagSchema = z.object({
+  ids: z.array(z.coerce.number().int().positive()).min(1).max(200),
+  tag: z.string().trim().min(1).max(30),
+  action: z.enum(["add", "remove"])
 });
 
 function createToken(user) {
@@ -583,9 +598,15 @@ app.get("/api/admin/analytics", requireOwner, (request, response) => {
   response.json(getAnalytics(parsed.data));
 });
 app.get("/api/admin/customers", requireTeam, (request, response) => {
-  const parsed = z.string().trim().max(100).safeParse(request.query.search || "");
-  if (!parsed.success) return response.status(400).json({ error: "Customer search must be 100 characters or fewer." });
+  const parsed = customerListQuerySchema.safeParse(request.query);
+  if (!parsed.success) return response.status(400).json({ error: "Check your search, tag filter, and sort options." });
   response.json(listCustomers(parsed.data));
+});
+app.post("/api/admin/customers/bulk-tag", requireTeam, (request, response) => {
+  const parsed = bulkTagSchema.safeParse(request.body);
+  if (!parsed.success) return response.status(400).json({ error: "Choose customers and a single tag to add or remove." });
+  const updated = bulkUpdateCustomerTags(parsed.data.ids, parsed.data.tag, parsed.data.action);
+  response.json({ updated });
 });
 app.get("/api/admin/customers/:id", requireTeam, (request, response) => {
   const id = z.coerce.number().int().positive().safeParse(request.params.id);
@@ -630,6 +651,7 @@ app.patch("/api/admin/owner-applications/:id", requireOwner, (request, response)
   if (!application) return response.status(404).json({ error: "This application was already reviewed or no longer exists." });
   response.json({ application });
 });
+app.get("/api/admin/staff", requireOwner, (_request, response) => response.json(listStaffDirectory()));
 app.get("/api/admin/team-requests", requireOwner, (_request, response) => response.json(listPendingTeamUsers()));
 app.patch("/api/admin/team-requests/:id", requireOwner, (request, response) => {
   const parsed = z.object({ decision: z.enum(["approved", "rejected"]) }).safeParse(request.body);
@@ -667,7 +689,7 @@ app.patch("/api/admin/orders/:id/status", requireTeam, (request, response) => {
   if (!canTransitionOrder(currentOrder.status, status)) {
     return response.status(409).json({ error: `An order cannot move from ${currentOrder.status} to ${status}.` });
   }
-  const order = updateOrderStatus(orderId, status);
+  const order = updateOrderStatus(orderId, status, Number(request.user.sub));
   if (!order || order.invalidTransition) return response.status(409).json({ error: "The order status changed. Refresh the order and try again." });
   response.json({ order });
 });
