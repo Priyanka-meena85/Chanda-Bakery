@@ -32,6 +32,7 @@ export default function Admin({ products }) {
   const [statusFilter, setStatusFilter] = useState("all");
   const [message, setMessage] = useState("");
   const [authForm, setAuthForm] = useState({ name: "", email: "", password: "", role: "staff" });
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -245,7 +246,13 @@ export default function Admin({ products }) {
 
   return <div className="admin-shell">
     <aside className="admin-sidebar"><Brand /><div className="admin-side-label">WORKSPACE</div><nav className="admin-nav">{navItems.map(([key, label, Icon]) => <button key={key} title={label} aria-label={label} className={view === key ? "admin-nav-item selected" : "admin-nav-item"} onClick={() => setView(key)}><Icon size={17} />{label}{key === "orders" && orders.filter((order) => !["completed", "cancelled"].includes(order.status)).length > 0 && <span className="nav-count">{orders.filter((order) => !["completed", "cancelled"].includes(order.status)).length}</span>}{key === "applications" && pendingAccessCount > 0 && <span className="nav-count">{pendingAccessCount}</span>}</button>)}</nav><div className="sidebar-bottom"><div className="online-indicator"><span /> Bakery workspace ready</div><button className="signout-button" onClick={logout}><DoorOpen size={16} /> Sign out</button></div></aside>
-    <main className="admin-main"><header className="admin-topbar"><div><a href="/" className="back-to-store"><ArrowLeft size={15} /> Customer storefront</a><span className="topbar-divider">/</span><span>Bakery workspace</span></div><div className="admin-user"><span className="user-avatar">{(currentUser?.name || "C").slice(0, 1).toUpperCase()}</span><span><strong>{currentUser?.name || "Chanda Bakery"}</strong><small>{isOwner ? "Owner account" : "Staff account"}</small></span><ChevronDown size={15} /></div></header>
+    <main className="admin-main"><header className="admin-topbar"><div><a href="/" className="back-to-store"><ArrowLeft size={15} /> Customer storefront</a><span className="topbar-divider">/</span><span>Bakery workspace</span></div><div className="admin-user-menu"><button type="button" className="admin-user" onClick={() => setUserMenuOpen((open) => !open)} aria-haspopup="menu" aria-expanded={userMenuOpen}><span className="user-avatar">{(currentUser?.name || "C").slice(0, 1).toUpperCase()}</span><span><strong>{currentUser?.name || "Chanda Bakery"}</strong><small>{isOwner ? "Owner account" : "Staff account"}</small></span><ChevronDown size={15} /></button>{userMenuOpen && <>
+      <button type="button" className="admin-user-menu-backdrop" aria-label="Close menu" onClick={() => setUserMenuOpen(false)} />
+      <div className="admin-user-dropdown" role="menu">
+        <div className="admin-user-dropdown-email">{currentUser?.email}</div>
+        <button type="button" role="menuitem" onClick={() => { setUserMenuOpen(false); logout(); }}><DoorOpen size={15} /> Sign out</button>
+      </div>
+    </>}</div></header>
       <div className="admin-content">
         {error && <div className="admin-error" role="alert">{error}<button onClick={() => setError("")}><X size={15} /></button></div>}
         {message && <div className="admin-toast"><Check size={15} />{message}</div>}
