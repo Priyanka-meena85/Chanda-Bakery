@@ -1,0 +1,693 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  ArrowLeft, ArrowRight, ArrowUpRight, BadgeCheck, CakeSlice, Check,
+  ChevronDown, ChevronRight, Clock3, Cookie, CreditCard, DoorOpen, Filter,
+  Heart, MapPin, MessageCircle, Minus, PackageCheck, Phone, Plus, Search,
+  Send, ShieldCheck, ShoppingBag, Sparkles, Store, UserRound, Users, X
+} from "lucide-react";
+import { createAssistantReply } from "./bakery-assistant.js";
+import { api } from "./api.js";
+
+const money = (amount) => `₹${Number(amount || 0).toLocaleString("en-IN")}`;
+const phoneNumber = "+918193083083";
+const directionsUrl = "https://www.google.com/maps/dir/?api=1&destination=1369%2C+Nehru+Kunj%2C+Gail+Gaon%2C+Dibiyapur%2C+Uttar+Pradesh+206244";
+const googleListingUrl = "https://www.google.com/search?q=Chanda+Bakery&kgmid=%2Fg%2F11w1q362b2";
+const statusNames = {
+  new: "New", confirmed: "Confirmed", in_production: "In production",
+  quality_check: "Quality check", ready: "Ready", completed: "Completed", cancelled: "Cancelled"
+};
+const nextStatus = {
+  new: "confirmed", confirmed: "in_production", in_production: "quality_check",
+  quality_check: "ready", ready: "completed"
+};
+
+function Brand({ compact = false }) {
+  return (
+    <a className={`brand ${compact ? "brand-compact" : ""}`} href="/" aria-label="Chanda Bakery home">
+      <img src="/chanda-logo.png" alt="" />
+      <span className="brand-type"><strong>chanda</strong><small>BAKERY · MADE WITH LOVE</small></span>
+    </a>
+  );
+}
+
+function Shop({ products, onOrderPlaced }) {
+  const [category, setCategory] = useState("All cakes");
+  const [search, setSearch] = useState("");
+  const [cart, setCart] = useState([]);
+  const [cartOpen, setCartOpen] = useState(false);
+  const [checkoutOpen, setCheckoutOpen] = useState(false);
+  const [assistantOpen, setAssistantOpen] = useState(false);
+  const [notice, setNotice] = useState("");
+  const categories = ["All cakes", "Chocolate", "Classic", "Fruit", "Indian favourites", "Dry cakes"];
+  const visibleProducts = useMemo(() => products.filter((product) => {
+    const categoryMatches = category === "All cakes" || product.category === category;
+    return categoryMatches && product.name.toLowerCase().includes(search.toLowerCase());
+  }), [category, products, search]);
+  const cartTotal = cart.reduce((total, item) => total + item.price * item.quantity, 0);
+  const addToCart = (product, weight) => {
+    const price = weight === "0.5kg" ? product.halfPrice : product.kiloPrice;
+    if (!price) return;
+    setCart((items) => {
+      const key = `${product.id}-${weight}`;
+      const existing = items.find((item) => item.key === key);
+      return existing
+        ? items.map((item) => item.key === key ? { ...item, quantity: Math.min(20, item.quantity + 1) } : item)
+        : [...items, { key, productId: product.id, name: product.name, weight, price, quantity: 1 }];
+    });
+    setNotice(`${product.name} added to your bag`);
+    window.setTimeout(() => setNotice(""), 2400);
+  };
+  const changeQuantity = (key, delta) => setCart((items) => items
+    .map((item) => item.key === key ? { ...item, quantity: Math.min(20, item.quantity + delta) } : item)
+    .filter((item) => item.quantity > 0));
+  const handleHeroTilt = (event) => {
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const bounds = event.currentTarget.getBoundingClientRect();
+    const horizontal = (event.clientX - bounds.left) / bounds.width - 0.5;
+    const vertical = (event.clientY - bounds.top) / bounds.height - 0.5;
+    event.currentTarget.style.setProperty("--hero-tilt-x", `${-vertical * 9}deg`);
+    event.currentTarget.style.setProperty("--hero-tilt-y", `${horizontal * 11}deg`);
+  };
+  const resetHeroTilt = (event) => {
+    event.currentTarget.style.setProperty("--hero-tilt-x", "0deg");
+    event.currentTarget.style.setProperty("--hero-tilt-y", "0deg");
+  };
+
+  return (
+    <>
+      <div className="announcement"><Sparkles size={14} /> A little joy, freshly baked in Dibiyapur <span>·</span> Orders for every celebration</div>
+      <header className="site-header">
+        <Brand />
+        <nav className="main-nav" aria-label="Main navigation">
+          <a className="nav-active" href="#home">Home</a><a href="#menu">Our cakes</a><a href="#story">Our story</a><a href="#visit">Find us</a>
+        </nav>
+        <div className="header-actions">
+          <a className="text-link admin-link" href="/admin">Bakery team <ArrowUpRight size={14} /></a>
+          <a className="text-link account-link" href="/account"><UserRound size={16} /><span>My account</span></a>
+          <button className="bag-button" onClick={() => setCartOpen(true)} aria-label={`Open bag, ${cart.length} items`}>
+            <ShoppingBag size={18} /><span>Bag</span>{cart.length > 0 && <b>{cart.reduce((sum, item) => sum + item.quantity, 0)}</b>}
+          </button>
+        </div>
+      </header>
+
+      <main>
+        <section className="hero" id="home">
+          <div className="hero-copy">
+            <div className="eyebrow"><span className="eyebrow-line" /> OUR LITTLE BAKERY IN DIBIYAPUR</div>
+            <h1>For the moments<br />that <em>mean everything.</em></h1>
+            <p className="hero-description">Handcrafted cakes, familiar flavours, and a little extra love in every slice. Let's make your next celebration delicious.</p>
+            <div className="hero-actions">
+              <a className="button button-primary" href="#menu">Find your cake <ArrowRight size={17} /></a>
+              <a className="button button-quiet" href={`https://wa.me/${phoneNumber.replace("+", "")}`} target="_blank" rel="noreferrer"><Phone size={16} /> Order on WhatsApp</a>
+            </div>
+            <div className="hero-social-proof"><div className="avatar-stack"><span>C</span><span>♡</span><span>✿</span></div><div><strong>Made fresh, made with love</strong><small>From our bakery to your celebrations</small></div></div>
+          </div>
+          <div className="hero-art" onPointerMove={handleHeroTilt} onPointerLeave={resetHeroTilt}>
+            <div className="hero-orbit orbit-one" /><div className="hero-orbit orbit-two" />
+            <div className="hero-image-frame"><img src="/chanda-logo.png" alt="Chanda Bakery's baker, proudly holding a celebration cake" /></div>
+            <div className="hero-sticker"><span>♡</span><small>BAKED WITH</small><strong>LOVE</strong></div>
+            <div className="hero-caption"><CakeSlice size={16} /> A little sweetness goes a long way</div>
+          </div>
+          <div className="hero-index">01 <span /> 03</div>
+        </section>
+
+        <section className="promise-strip" aria-label="Our promises">
+          <div><span className="promise-icon"><CakeSlice size={18} /></span><span><strong>Baked fresh</strong><small>Made for your moment</small></span></div>
+          <div><span className="promise-icon"><Heart size={18} /></span><span><strong>Made with love</strong><small>From our family to yours</small></span></div>
+          <div><span className="promise-icon"><MapPin size={18} /></span><span><strong>Proudly local</strong><small>Dibiyapur, Uttar Pradesh</small></span></div>
+        </section>
+
+        <section className="menu-section section-wrap" id="menu">
+          <div className="section-heading">
+            <div><div className="eyebrow"><span className="eyebrow-line" /> A CAKE FOR EVERY KIND OF DAY</div><h2>A little something <em>sweet.</em></h2></div>
+            <p>From timeless favourites to the one you've been dreaming about. Every cake is a reason to gather around.</p>
+          </div>
+          <div className="menu-toolbar">
+            <div className="category-list" role="tablist" aria-label="Cake categories">
+              {categories.map((item) => <button key={item} className={category === item ? "category-chip active" : "category-chip"} onClick={() => setCategory(item)}>{item}</button>)}
+            </div>
+            <label className="search-field"><Search size={16} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Find a flavour" aria-label="Search cakes" /></label>
+          </div>
+          <div className="product-grid">
+            {visibleProducts.map((product, index) => <ProductCard key={product.id} product={product} index={index} onAdd={addToCart} />)}
+            {visibleProducts.length === 0 && <div className="empty-products"><Cookie size={25} /><p>No cakes found. Try another flavour.</p></div>}
+          </div>
+          <div className="menu-footnote"><span><BadgeCheck size={16} /> Prices in INR · freshly prepared to order</span><a href={`tel:${phoneNumber}`}>Have a special request? Call us <ArrowRight size={14} /></a></div>
+        </section>
+
+        <section className="story-section" id="story">
+          <div className="story-art"><div className="story-photo"><img src="https://images.unsplash.com/photo-1557308536-ee471ef2c390?auto=format&fit=crop&w=1100&q=85" alt="A freshly decorated cake made for sharing" loading="lazy" /></div><div className="story-note"><span>✳</span> A LITTLE MORE<br />LOVE IN EVERY<br />LAYER.</div></div>
+          <div className="story-copy"><div className="eyebrow"><span className="eyebrow-line" /> FROM OUR OVEN, WITH LOVE</div><h2>Some things just<br />taste like <em>together.</em></h2><p>At Chanda Bakery, we believe the best part of a cake is the people gathered around it. We're a neighbourhood bakery in Dibiyapur, making the classics you love and the memories you keep.</p><a className="button button-outline" href={`https://wa.me/${phoneNumber.replace("+", "")}`} target="_blank" rel="noreferrer">Tell us what you're celebrating <ArrowRight size={16} /></a></div>
+        </section>
+
+        <section className="visit-section section-wrap" id="visit">
+          <div className="visit-copy">
+            <div className="eyebrow"><span className="eyebrow-line" /> COME SAY HELLO</div>
+            <h2>Your neighbourhood<br /><em>cake stop.</em></h2>
+            <p>Drop by, pick up a cake, and leave with something lovely.</p>
+            <div className="visit-detail"><MapPin size={19} /><span><strong>1369, Nehru Kunj, Gail Gaon</strong><small>Dibiyapur, Uttar Pradesh 206244</small></span></div>
+            <div className="visit-detail"><Phone size={18} /><span><a href={`tel:${phoneNumber}`}><strong>+91 81930 83083</strong></a><small>Call or WhatsApp us</small></span></div>
+            <a className="button button-primary" href={directionsUrl} target="_blank" rel="noreferrer">Get directions <ArrowUpRight size={16} /></a>
+          </div>
+          <div className="visit-card">
+            <div className="visit-card-top"><Store size={20} /><span>YOUR LITTLE BAKERY</span></div>
+            <div className="visit-card-mark"><img src="/chanda-logo.png" alt="Chanda Bakery logo" /></div>
+            <strong>Chanda Bakery</strong>
+            <p>Made with love, just around the corner.</p>
+            <div className="visit-card-bottom"><span>DIBIYAPUR · EST. WITH LOVE</span><Heart size={16} /></div>
+          </div>
+        </section>
+      </main>
+
+      <footer className="site-footer">
+        <div className="footer-main">
+          <div className="footer-brand">
+            <Brand compact />
+            <p>Freshly baked cakes and familiar flavours for the moments that bring us together.</p>
+            <a className="footer-whatsapp" href={`https://wa.me/${phoneNumber.replace("+", "")}`} target="_blank" rel="noreferrer"><MessageCircle size={15} /> Say hello on WhatsApp <ArrowUpRight size={14} /></a>
+          </div>
+          <nav className="footer-column" aria-label="Explore Chanda Bakery">
+            <h2>Explore</h2>
+            <a href="#menu">Our cakes</a><a href="#story">Our story</a><a href="#visit">Find the bakery</a><a href="/account">My account</a>
+          </nav>
+          <div className="footer-column footer-location">
+            <h2>Come say hello</h2>
+            <p><MapPin size={15} /><span>1369, Nehru Kunj, Gail Gaon,<br />Dibiyapur, Uttar Pradesh 206244</span></p>
+            <a href={directionsUrl} target="_blank" rel="noreferrer">Get directions <ArrowUpRight size={14} /></a>
+            <a href={googleListingUrl} target="_blank" rel="noreferrer">Check today's hours <ArrowUpRight size={14} /></a>
+          </div>
+          <div className="footer-column footer-contact">
+            <h2>Let's talk cake</h2>
+            <a href={`tel:${phoneNumber}`}><Phone size={15} /> +91 81930 83083</a>
+            <span>Call or WhatsApp for cake enquiries.</span>
+            <a className="footer-contact-link" href={`https://wa.me/${phoneNumber.replace("+", "")}`} target="_blank" rel="noreferrer">Ask us a question <ArrowRight size={14} /></a>
+          </div>
+        </div>
+        <div className="footer-bottom"><span>© {new Date().getFullYear()} Chanda Bakery</span><span><Heart size={13} /> Made with love in Dibiyapur</span></div>
+      </footer>
+
+      {notice && <div className="toast"><Check size={16} /> {notice}</div>}
+      <BakeryAssistant products={products} onAdd={addToCart} onOpenMenu={() => document.querySelector("#menu")?.scrollIntoView({ behavior: "smooth" })} />
+      {cartOpen && <div className="drawer-backdrop" onMouseDown={(event) => event.target === event.currentTarget && setCartOpen(false)}><aside className="cart-drawer"><div className="drawer-heading"><div><span className="eyebrow">A LITTLE SOMETHING GOOD</span><h3>Your bag <span>({cart.reduce((sum, item) => sum + item.quantity, 0)})</span></h3></div><button className="icon-button" onClick={() => setCartOpen(false)} aria-label="Close bag"><X size={20} /></button></div>{cart.length === 0 ? <div className="cart-empty"><ShoppingBag size={30} /><strong>Your bag is waiting for cake.</strong><button className="button button-primary" onClick={() => { setCartOpen(false); document.querySelector("#menu")?.scrollIntoView({ behavior: "smooth" }); }}>Explore the menu <ArrowRight size={15} /></button></div> : <><div className="cart-items">{cart.map((item) => <div className="cart-item" key={item.key}><div className="cart-item-art"><CakeSlice size={20} /></div><div className="cart-item-info"><strong>{item.name}</strong><small>{item.weight} · {money(item.price)} each</small><div className="quantity-control"><button onClick={() => changeQuantity(item.key, -1)} aria-label={`Remove one ${item.name}`}><Minus size={13} /></button><span>{item.quantity}</span><button onClick={() => changeQuantity(item.key, 1)} aria-label={`Add one ${item.name}`}><Plus size={13} /></button></div></div><b>{money(item.price * item.quantity)}</b></div>)}</div><div className="cart-summary"><div><span>Subtotal</span><strong>{money(cartTotal)}</strong></div><small>We'll confirm your pickup or delivery details with you.</small><button className="button button-primary button-full" onClick={() => { setCartOpen(false); setCheckoutOpen(true); }}>Continue to checkout <ArrowRight size={16} /></button></div></>}</aside></div>}
+      {checkoutOpen && <Checkout cart={cart} total={cartTotal} onClose={() => setCheckoutOpen(false)} onSuccess={(order) => { setCart([]); setCheckoutOpen(false); onOrderPlaced(order); }} />}
+    </>
+  );
+}
+
+function ProductCard({ product, index, onAdd }) {
+  const cardRef = useRef(null);
+  useEffect(() => {
+    const card = cardRef.current;
+    if (!card || !("IntersectionObserver" in window)) {
+      card?.classList.add("reveal-visible");
+      return;
+    }
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) {
+        card.classList.add("reveal-visible");
+        observer.unobserve(card);
+      }
+    }, { threshold: 0.12 });
+    observer.observe(card);
+    return () => observer.disconnect();
+  }, []);
+  const tiltCard = (event) => {
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches || event.pointerType !== "mouse") return;
+    const bounds = event.currentTarget.getBoundingClientRect();
+    const horizontal = (event.clientX - bounds.left) / bounds.width - 0.5;
+    const vertical = (event.clientY - bounds.top) / bounds.height - 0.5;
+    event.currentTarget.style.setProperty("--card-tilt-x", `${-vertical * 7}deg`);
+    event.currentTarget.style.setProperty("--card-tilt-y", `${horizontal * 7}deg`);
+  };
+  const resetCardTilt = (event) => {
+    event.currentTarget.style.setProperty("--card-tilt-x", "0deg");
+    event.currentTarget.style.setProperty("--card-tilt-y", "0deg");
+  };
+  return <article
+    ref={cardRef}
+    className="product-card reveal-card"
+    style={{ "--reveal-delay": `${Math.min(index, 8) * 35}ms` }}
+    onPointerMove={tiltCard}
+    onPointerLeave={resetCardTilt}
+  >
+    <div className="product-image"><img src={product.imageUrl} alt={product.name} loading="lazy" /><span className="product-heart"><Heart size={16} /></span>{product.featured && <span className="product-tag">BAKERY FAVOURITE</span>}</div>
+    <div className="product-info"><span className="product-category">{product.category}</span><h3>{product.name}</h3>{product.halfPrice ? <><div className="product-prices"><span><small>½ kg</small><strong>{money(product.halfPrice)}</strong></span><i /><span><small>1 kg</small><strong>{money(product.kiloPrice)}</strong></span></div><div className="product-buttons"><button onClick={() => onAdd(product, "0.5kg")}>½ kg <Plus size={14} /></button><button onClick={() => onAdd(product, "1kg")}>1 kg <Plus size={14} /></button></div></> : <a className="enquire-link" href={`https://wa.me/${phoneNumber.replace("+", "")}?text=${encodeURIComponent(`Hi Chanda Bakery, I'd like to enquire about ${product.name}.`)}`} target="_blank" rel="noreferrer">Ask us for today's price <ArrowRight size={14} /></a>}</div>
+  </article>;
+}
+
+function BakeryAssistant({ products, onAdd, onOpenMenu }) {
+  const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [messages, setMessages] = useState([{
+    id: 0,
+    role: "assistant",
+    text: "Hi there! Welcome to Chanda Bakery. What are we celebrating today?",
+    actions: []
+  }]);
+  const endRef = useRef(null);
+  useEffect(() => {
+    if (open) endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [messages, open]);
+
+  const send = (value = draft) => {
+    const question = value.trim();
+    if (!question) return;
+    const reply = createAssistantReply(question, products);
+    setMessages((current) => [
+      ...current,
+      { id: Date.now(), role: "customer", text: question, actions: [] },
+      { id: Date.now() + 1, role: "assistant", ...reply }
+    ]);
+    setDraft("");
+  };
+  const handleAction = (action) => {
+    if (action.kind === "menu") {
+      onOpenMenu();
+      return;
+    }
+    if (action.kind === "add") {
+      const product = products.find((item) => item.id === action.productId);
+      if (product) onAdd(product, action.weight);
+    }
+  };
+
+  return <div className="assistant-widget">
+    {open && <section className="assistant-panel" aria-label="Chanda Bakery chat helper">
+      <header className="assistant-header">
+        <div className="assistant-avatar"><CakeSlice size={18} /></div>
+        <div><strong>A little help from Chanda</strong><small><span /> Menu & bakery information</small></div>
+        <button className="assistant-close" onClick={() => setOpen(false)} aria-label="Close bakery helper"><X size={17} /></button>
+      </header>
+      <div className="assistant-messages" role="log" aria-live="polite">
+        {messages.map((message) => <div className={`assistant-message ${message.role}`} key={message.id}>
+          <p>{message.text}</p>
+          {message.actions?.length > 0 && <div className="assistant-actions">{message.actions.map((action, index) => {
+            const key = `${message.id}-${index}`;
+            if (action.kind === "link") return <a className="assistant-action" href={action.href} target={action.href?.startsWith("http") ? "_blank" : undefined} rel={action.href?.startsWith("http") ? "noreferrer" : undefined} key={key}>{action.label}<ArrowUpRight size={13} /></a>;
+            return <button className="assistant-action" key={key} onClick={() => handleAction(action)}>{action.label}{action.kind === "add" ? <Plus size={13} /> : <ArrowRight size={13} />}</button>;
+          })}</div>}
+        </div>)}
+        {messages.length === 1 && <div className="assistant-prompts">{["What’s popular?", "Help me choose", "Pickup or delivery?"].map((prompt) => <button key={prompt} onClick={() => send(prompt)}>{prompt}</button>)}</div>}
+        <div ref={endRef} />
+      </div>
+      <form className="assistant-input" onSubmit={(event) => { event.preventDefault(); send(); }}>
+        <input value={draft} onChange={(event) => setDraft(event.target.value)} placeholder="Ask about a flavour…" aria-label="Ask Chanda Bakery a question" maxLength={300} />
+        <button type="submit" disabled={!draft.trim()} aria-label="Send message"><Send size={16} /></button>
+      </form>
+      <p className="assistant-footnote">For special requests or anything we can’t confirm, we’ll connect you with the bakery team.</p>
+    </section>}
+    <button className={`assistant-launcher ${open ? "launcher-open" : ""}`} onClick={() => setOpen((value) => !value)} aria-label={open ? "Close bakery helper" : "Chat with Chanda Bakery"} aria-expanded={open}>
+      {open ? <X size={21} /> : <><MessageCircle size={21} /><span>Need a hand?</span><i /></>}
+    </button>
+  </div>;
+}
+
+function CustomerAccount() {
+  const [authenticated, setAuthenticated] = useState(false);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [ownerSession, setOwnerSession] = useState(false);
+  const [user, setUser] = useState(null);
+  const [registerMode, setRegisterMode] = useState(true);
+  const [form, setForm] = useState({ name: "", email: "", password: "" });
+  const [orders, setOrders] = useState([]);
+  const [application, setApplication] = useState(null);
+  const [applicationForm, setApplicationForm] = useState({ businessName: "", message: "" });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    api("/api/auth/me").then(({ user: currentUser }) => {
+      if (!active) return;
+      setUser(currentUser);
+      setOwnerSession(currentUser.role === "owner");
+      setAuthenticated(currentUser.role === "customer");
+    }).catch((requestError) => {
+      if (!active) return;
+      if (requestError.message !== "Please sign in to continue.") setError(requestError.message);
+    }).finally(() => {
+      if (active) setAuthLoading(false);
+    });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!authenticated) return undefined;
+    let active = true;
+    Promise.all([
+      api("/api/customer/orders"),
+      api("/api/customer/owner-application")
+    ]).then(([orderData, applicationData]) => {
+      if (!active) return;
+      setOrders(orderData);
+      setApplication(applicationData);
+    }).catch((requestError) => {
+      if (!active) return;
+      setAuthenticated(false);
+      setUser(null);
+      setError(requestError.message);
+    });
+    return () => { active = false; };
+  }, [authenticated]);
+
+  const submitAccount = async (event) => {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      const response = await api(registerMode ? "/api/auth/register" : "/api/auth/login", {
+        method: "POST",
+        body: JSON.stringify(form)
+      });
+      if (response.user.role !== "customer") {
+        setOwnerSession(true);
+        setUser(response.user);
+        return;
+      }
+      setUser(response.user);
+      setAuthenticated(true);
+      setNotice(registerMode ? "Lovely to have you with us." : "Welcome back.");
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const submitApplication = async (event) => {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      const response = await api("/api/customer/owner-application", {
+        method: "POST",
+        body: JSON.stringify(applicationForm)
+      });
+      setApplication(response);
+      setNotice("Your application is with the bakery owner for review.");
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const signOut = async () => {
+    try {
+      await api("/api/auth/logout", { method: "POST" });
+      setAuthenticated(false);
+      setOwnerSession(false);
+      setUser(null);
+      setOrders([]);
+      setApplication(null);
+    } catch (requestError) {
+      setError(requestError.message);
+    }
+  };
+
+  if (authLoading) return <div className="page-loading"><span className="loader" />Opening your account...</div>;
+
+  return <div className="account-page">
+    <header className="account-header"><Brand /><a href="/" className="back-to-store"><ArrowLeft size={15} /> Back to the bakery</a></header>
+    {ownerSession ? <div className="account-card account-owner-redirect"><div className="auth-symbol"><ShieldCheck size={20} /></div><span className="eyebrow">YOUR OWNER ACCESS IS READY</span><h1>Welcome to the bakery team.</h1><p>You're signed in with an owner account. Head to the bakery workspace to manage orders and applications.</p><a className="button button-primary button-full" href="/admin">Open bakery workspace <ArrowRight size={15} /></a><button className="account-mode-toggle" onClick={signOut}>Sign out</button></div> : !authenticated ? <div className="account-card">
+      <div className="auth-symbol"><UserRound size={20} /></div>
+      <span className="eyebrow">{registerMode ? "A LITTLE MORE PERSONAL" : "GOOD TO SEE YOU AGAIN"}</span>
+      <h1>{registerMode ? "Make yourself at home." : "Welcome back."}</h1>
+      <p>{registerMode ? "Create an account to keep your bakery orders together." : "Sign in to see your orders and account details."}</p>
+      <form onSubmit={submitAccount}>
+        {registerMode && <label>Your name<input autoComplete="name" required minLength="2" maxLength="80" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="What should we call you?" /></label>}
+        <label>Email<input autoComplete="email" type="email" required maxLength="254" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder="you@example.com" /></label>
+        <label>Password<input autoComplete={registerMode ? "new-password" : "current-password"} type="password" required minLength={registerMode ? "10" : "1"} maxLength="128" value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} placeholder={registerMode ? "At least 10 characters" : "Your password"} /></label>
+        {error && <div className="form-error" role="alert">{error}</div>}
+        <button className="button button-primary button-full" disabled={busy}>{busy ? "One moment…" : registerMode ? "Create my account" : "Sign in"} <ArrowRight size={15} /></button>
+      </form>
+      <button className="account-mode-toggle" onClick={() => { setRegisterMode((current) => !current); setError(""); }}>{registerMode ? "Already have an account? Sign in" : "New to Chanda Bakery? Create an account"}</button>
+      <p className="account-owner-note"><ShieldCheck size={14} /> Bakery owner? Use the secure <a href="/admin">Bakery team sign-in</a>.</p>
+    </div> : <main className="account-content">
+      <div className="account-welcome"><div><span className="eyebrow">YOUR CHANDA BAKERY ACCOUNT</span><h1>Lovely to see you, {user?.name?.split(" ")[0] || "there"}.</h1><p>Your celebrations and bakery orders, all together.</p></div><button className="account-signout" onClick={signOut}>Sign out</button></div>
+      {notice && <div className="account-notice"><Check size={15} />{notice}</div>}
+      {error && <div className="form-error" role="alert">{error}</div>}
+      <section className="account-panel"><div className="account-panel-heading"><div><h2>Your orders</h2><p>Orders placed while signed in appear here.</p></div><ShoppingBag size={19} /></div>{orders.length === 0 ? <div className="account-empty"><CakeSlice size={24} /><span>Your next celebration starts with a cake.</span><a className="text-action" href="/#menu">Explore the menu <ArrowRight size={14} /></a></div> : <div className="customer-order-list">{orders.map((order) => <article className="customer-order" key={order.id}><div><strong>{order.public_id}</strong><small>{new Date(order.created_at).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })} · {order.items.map((item) => `${item.product_name} (${item.weight})`).join(", ")}</small></div><span className={`status-pill status-${order.status}`}>{statusNames[order.status]}</span><b>{money(order.total)}</b></article>)}</div>}</section>
+      <section className="account-panel owner-application-panel"><div className="account-panel-heading"><div><h2>Interested in joining our bakery team?</h2><p>Owner access is reviewed by the existing bakery owner. An application never grants access automatically.</p></div><ShieldCheck size={19} /></div>{application ? <div className={`application-status application-${application.status}`}><strong>{application.status === "pending" ? "Application under review" : application.status === "approved" ? "Application approved" : "Application not approved"}</strong><span>{application.status === "pending" ? "The owner will review your request. Your account stays a customer account until then." : application.status === "approved" ? "Your application is approved. Sign in from the Bakery team page to continue." : "You can contact the bakery team or send a new application."}</span>{application.status === "rejected" && <button className="text-action" onClick={() => setApplication(null)}>Send a new application <ArrowRight size={14} /></button>}</div> : <form className="owner-application-form" onSubmit={submitApplication}><label>Bakery or business name<input required minLength="2" maxLength="100" value={applicationForm.businessName} onChange={(event) => setApplicationForm({ ...applicationForm, businessName: event.target.value })} placeholder="Your bakery name" /></label><label>A little about your request<textarea required minLength="10" maxLength="1000" rows="3" value={applicationForm.message} onChange={(event) => setApplicationForm({ ...applicationForm, message: event.target.value })} placeholder="Tell the owner why you're requesting access." /></label><button className="button button-outline" disabled={busy}>Send for owner review <ArrowRight size={15} /></button></form>}</section>
+      <div className="account-contact"><MessageCircle size={16} /><span>Need a hand with an order?</span><a href="https://wa.me/918193083083" target="_blank" rel="noreferrer">Message the bakery</a></div>
+    </main>}
+    <footer className="account-footer">CHANDA BAKERY · MADE WITH LOVE</footer>
+  </div>;
+}
+
+function Checkout({ cart, total, onClose, onSuccess }) {
+  const [form, setForm] = useState({ name: "", phone: "", email: "", fulfillment: "pickup", address: "", paymentMethod: "upi", notes: "" });
+  const [error, setError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const submit = async (event) => {
+    event.preventDefault();
+    setError("");
+    setSubmitting(true);
+    try {
+      const { order } = await api("/api/orders", {
+        method: "POST",
+        body: JSON.stringify({
+          customer: { name: form.name, phone: form.phone, email: form.email, address: form.address },
+          items: cart.map((item) => ({ productId: item.productId, weight: item.weight, quantity: item.quantity })),
+          fulfillment: form.fulfillment,
+          source: "website",
+          paymentMethod: form.paymentMethod,
+          notes: form.notes
+        })
+      });
+      onSuccess(order);
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+  const set = (key, value) => setForm((current) => ({ ...current, [key]: value }));
+  return <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><form className="checkout-modal" onSubmit={submit}><div className="modal-heading"><div><span className="eyebrow">LET'S MAKE IT OFFICIAL</span><h3>One sweet order.</h3></div><button type="button" className="icon-button" onClick={onClose} aria-label="Close checkout"><X size={20} /></button></div><div className="checkout-order-summary"><span>{cart.reduce((sum, item) => sum + item.quantity, 0)} cake{cart.length === 1 && cart[0].quantity === 1 ? "" : "s"}</span><strong>{money(total)}</strong></div><div className="form-grid"><label>Your name<input required minLength="2" maxLength="100" value={form.name} onChange={(event) => set("name", event.target.value)} placeholder="The name we should know" /></label><label>Phone number<input required minLength="7" maxLength="25" value={form.phone} onChange={(event) => set("phone", event.target.value)} placeholder="+91" /></label><label className="form-span">Email <span>(optional)</span><input type="email" value={form.email} onChange={(event) => set("email", event.target.value)} placeholder="you@example.com" /></label><label>How would you like it?<select value={form.fulfillment} onChange={(event) => set("fulfillment", event.target.value)}><option value="pickup">I'll pick it up</option><option value="delivery">I'd like delivery</option></select></label><label>Pay at the bakery<select value={form.paymentMethod} onChange={(event) => set("paymentMethod", event.target.value)}><option value="upi">UPI</option><option value="cash">Cash</option></select></label>{form.fulfillment === "delivery" && <label className="form-span">Delivery address<input required maxLength="500" value={form.address} onChange={(event) => set("address", event.target.value)} placeholder="House, street, locality, city" /></label>}<label className="form-span">A note for our bakers <span>(optional)</span><textarea rows="2" maxLength="500" value={form.notes} onChange={(event) => set("notes", event.target.value)} placeholder="A message on the cake, a special request..." /></label></div>{error && <div className="form-error" role="alert">{error}</div>}<p className="checkout-note"><Clock3 size={15} /> We’ll call to confirm your order and collection time. Payment is arranged directly with the bakery.</p><button disabled={submitting} className="button button-primary button-full">{submitting ? "Placing your order…" : <>Place your order · {money(total)} <ArrowRight size={16} /></>}</button></form></div>;
+}
+
+function OrderConfirmation({ order, onClose }) {
+  return <div className="modal-backdrop"><div className="confirmation-modal"><div className="confirmation-mark"><Check size={28} /></div><span className="eyebrow">MADE IT TO OUR BAKERS</span><h2>That's a <em>sweet</em> choice.</h2><p>Your order <strong>{order.public_id}</strong> is in. We'll give you a call shortly to confirm the details.</p><div className="confirmation-total"><span>Order total</span><strong>{money(order.total)}</strong></div><a className="button button-primary button-full" href={`https://wa.me/${phoneNumber.replace("+", "")}?text=${encodeURIComponent(`Hi Chanda Bakery! I just placed order ${order.public_id}.`)}`} target="_blank" rel="noreferrer">Message us on WhatsApp <ArrowRight size={16} /></a><button className="confirmation-close" onClick={onClose}>Back to the bakery</button></div></div>;
+}
+
+function Admin({ products }) {
+  const [authenticated, setAuthenticated] = useState(false);
+  const [setupRequired, setSetupRequired] = useState(false);
+  const [ownerSetupConfigured, setOwnerSetupConfigured] = useState(false);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [authError, setAuthError] = useState("");
+  const [view, setView] = useState("overview");
+  const [orders, setOrders] = useState([]);
+  const [applications, setApplications] = useState([]);
+  const [stats, setStats] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [message, setMessage] = useState("");
+  const [authForm, setAuthForm] = useState({ name: "", email: "", password: "", setupToken: "" });
+
+  useEffect(() => {
+    let active = true;
+    Promise.all([
+      api("/api/auth/status"),
+      api("/api/auth/me").catch((err) => {
+        if (err.message === "Please sign in to continue.") return null;
+        throw err;
+      })
+    ]).then(([status, session]) => {
+      if (!active) return;
+      setSetupRequired(status.setupRequired);
+      setOwnerSetupConfigured(status.ownerSetupConfigured);
+      if (session?.user.role === "owner") setAuthenticated(true);
+      else if (session?.user) setAuthError("This is a customer account. Sign in with a bakery owner account.");
+    }).catch((err) => {
+      if (active) setAuthError(err.message);
+    }).finally(() => {
+      if (active) setAuthLoading(false);
+    });
+    return () => { active = false; };
+  }, []);
+  const refresh = useCallback(async () => {
+    if (!authenticated) return;
+    setLoading(true);
+    setError("");
+    try {
+      const [orderData, statsData, applicationData] = await Promise.all([
+        api("/api/admin/orders"),
+        api("/api/admin/stats"),
+        api("/api/admin/owner-applications")
+      ]);
+      setOrders(orderData);
+      setStats(statsData);
+      setApplications(applicationData);
+    } catch (err) {
+      setError(err.message);
+      if (err.message.includes("sign in") || err.message.includes("owner accounts")) setAuthenticated(false);
+    } finally {
+      setLoading(false);
+    }
+  }, [authenticated]);
+  useEffect(() => { refresh(); }, [refresh]);
+
+  const authenticate = async (event) => {
+    event.preventDefault();
+    setAuthError("");
+    try {
+      const data = await api(setupRequired ? "/api/auth/setup" : "/api/auth/login", { method: "POST", body: JSON.stringify(authForm) });
+      if (data.user.role !== "owner") {
+        await api("/api/auth/logout", { method: "POST" });
+        setAuthError("This is a customer account. Bakery owner access requires approval.");
+        return;
+      }
+      setAuthenticated(true);
+    } catch (err) { setAuthError(err.message); }
+  };
+  const updateStatus = async (order, status) => {
+    setError("");
+    try {
+      await api(`/api/admin/orders/${order.id}/status`, { method: "PATCH", body: JSON.stringify({ status }) });
+      await refresh();
+      setMessage(`${order.public_id} moved to ${statusNames[status].toLowerCase()}`);
+      window.setTimeout(() => setMessage(""), 2400);
+    } catch (err) { setError(err.message); }
+  };
+  const reviewApplication = async (application, decision) => {
+    setError("");
+    try {
+      await api(`/api/admin/owner-applications/${application.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ decision })
+      });
+      await refresh();
+      setMessage(decision === "approved" ? `${application.name}'s access was approved.` : "Application declined.");
+      window.setTimeout(() => setMessage(""), 2600);
+    } catch (requestError) {
+      setError(requestError.message);
+    }
+  };
+  const logout = async () => {
+    try {
+      await api("/api/auth/logout", { method: "POST" });
+      setAuthenticated(false);
+      setOrders([]);
+      setStats(null);
+      setApplications([]);
+    } catch (requestError) {
+      setError(requestError.message);
+    }
+  };
+  if (authLoading) return <div className="admin-loading"><span className="loader" />Opening the bakery...</div>;
+  if (!authenticated) return <OwnerAuth setupRequired={setupRequired} ownerSetupConfigured={ownerSetupConfigured} form={authForm} setForm={setAuthForm} onSubmit={authenticate} error={authError} />;
+
+  const filteredOrders = orders.filter((order) => statusFilter === "all" || order.status === statusFilter);
+  return <div className="admin-shell">
+    <aside className="admin-sidebar"><Brand /><div className="admin-side-label">WORKSPACE</div><nav className="admin-nav">{[["overview", "Overview", Store], ["orders", "Orders", PackageCheck], ["pos", "Counter sale", CreditCard], ["applications", "Access requests", ShieldCheck], ["menu", "Menu & prices", CakeSlice]].map(([key, label, Icon]) => <button key={key} className={view === key ? "admin-nav-item selected" : "admin-nav-item"} onClick={() => setView(key)}><Icon size={17} />{label}{key === "orders" && orders.filter((order) => !["completed", "cancelled"].includes(order.status)).length > 0 && <span className="nav-count">{orders.filter((order) => !["completed", "cancelled"].includes(order.status)).length}</span>}{key === "applications" && applications.length > 0 && <span className="nav-count">{applications.length}</span>}</button>)}</nav><div className="sidebar-bottom"><div className="online-indicator"><span /> Your bakery is open</div><button className="signout-button" onClick={logout}><DoorOpen size={16} /> Sign out</button></div></aside>
+    <main className="admin-main"><header className="admin-topbar"><div><a href="/" className="back-to-store"><ArrowLeft size={15} /> Customer storefront</a><span className="topbar-divider">/</span><span>Bakery workspace</span></div><div className="admin-user"><span className="user-avatar">C</span><span><strong>Chanda Bakery</strong><small>Owner account</small></span><ChevronDown size={15} /></div></header>
+      <div className="admin-content">
+        {error && <div className="admin-error" role="alert">{error}<button onClick={() => setError("")}><X size={15} /></button></div>}
+        {message && <div className="admin-toast"><Check size={15} />{message}</div>}
+        {view === "overview" && <Overview stats={stats} orders={orders} setView={setView} loading={loading} />}
+        {view === "orders" && <OrdersView orders={filteredOrders} statusFilter={statusFilter} setStatusFilter={setStatusFilter} onAdvance={updateStatus} loading={loading} onRefresh={refresh} />}
+        {view === "pos" && <PosView products={products} onCreated={async () => { await refresh(); setView("orders"); setMessage("Your counter order was added to the order board."); window.setTimeout(() => setMessage(""), 2600); }} />}
+        {view === "applications" && <OwnerApplicationsView applications={applications} onReview={reviewApplication} />}
+        {view === "menu" && <MenuView products={products} />}
+      </div>
+    </main>
+  </div>;
+}
+
+function OwnerAuth({ setupRequired, ownerSetupConfigured, form, setForm, onSubmit, error }) {
+  const set = (key, value) => setForm((current) => ({ ...current, [key]: value }));
+  return <div className="auth-page"><div className="auth-brand"><Brand /></div><div className="auth-card"><div className="auth-symbol"><CakeSlice size={22} /></div><span className="eyebrow">{setupRequired ? "A FRESH START" : "GOOD TO SEE YOU"}</span><h1>{setupRequired ? "Set up your bakery." : "Welcome back."}</h1><p>{setupRequired ? "Create your owner account with the one-time setup key configured by your server." : "Sign in to see orders and keep the good things moving."}</p><form onSubmit={onSubmit}>{setupRequired && <><label>Your name<input required minLength="2" maxLength="80" autoComplete="name" value={form.name} onChange={(event) => set("name", event.target.value)} placeholder="Your name" /></label><label>Email<input required type="email" autoComplete="email" value={form.email} onChange={(event) => set("email", event.target.value)} placeholder="owner@example.com" /></label><label>One-time setup key<input required type="password" autoComplete="off" value={form.setupToken} onChange={(event) => set("setupToken", event.target.value)} placeholder="From the server owner" /></label></>}{!setupRequired && <label>Email<input required type="email" autoComplete="email" value={form.email} onChange={(event) => set("email", event.target.value)} placeholder="owner@example.com" /></label>}<label>Password<input required type="password" autoComplete={setupRequired ? "new-password" : "current-password"} minLength={setupRequired ? "10" : "1"} maxLength="128" value={form.password} onChange={(event) => set("password", event.target.value)} placeholder={setupRequired ? "At least 10 characters" : "Your password"} /></label>{setupRequired && !ownerSetupConfigured && <div className="form-error">Owner setup isn't enabled yet. Add OWNER_SETUP_TOKEN to the server environment first.</div>}{error && <div className="form-error" role="alert">{error}</div>}<button disabled={setupRequired && !ownerSetupConfigured} className="button button-primary button-full">{setupRequired ? "Create owner account" : "Sign in"} <ArrowRight size={16} /></button></form><a className="auth-back" href="/">← Back to the bakery</a></div><span className="auth-footer">CHANDA BAKERY · MADE WITH LOVE</span></div>;
+}
+
+function OwnerApplicationsView({ applications, onReview }) {
+  return <>
+    <div className="admin-page-heading">
+      <div><span className="eyebrow">ACCESS IS ALWAYS REVIEWED</span><h1>Owner applications</h1><p>Customer accounts only become owner accounts after you approve them.</p></div>
+      <span className="menu-count">{applications.length} TO REVIEW</span>
+    </div>
+    {applications.length === 0 ? <div className="application-empty"><ShieldCheck size={26} /><strong>All caught up.</strong><span>There are no owner applications waiting for review.</span></div> : <div className="application-list">{applications.map((application) => <article className="application-card" key={application.id}>
+      <div className="application-card-heading"><div className="application-avatar">{application.name.slice(0, 1).toUpperCase()}</div><div><strong>{application.business_name}</strong><small>{application.name} · {application.email}</small></div><span className="status-pill status-new">Pending review</span></div>
+      <p>{application.message}</p>
+      <small className="application-date">Submitted {new Date(application.created_at).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" })}</small>
+      <div className="application-actions"><button className="button button-outline" onClick={() => onReview(application, "rejected")}>Decline</button><button className="button button-primary" onClick={() => onReview(application, "approved")}><Check size={15} /> Approve owner access</button></div>
+    </article>)}</div>}
+  </>;
+}
+
+function Overview({ stats, orders, setView, loading }) {
+  const recentOrders = orders.slice(0, 5);
+  return <><div className="admin-page-heading"><div><span className="eyebrow">YOUR LITTLE BAKERY, AT A GLANCE</span><h1>Good day, Chanda <span>✳</span></h1><p>Here's what's happening at the bakery today.</p></div><button className="button button-primary" onClick={() => setView("pos")}><Plus size={16} /> New counter order</button></div><div className="stat-grid">{[[ShoppingBag, "Orders today", stats?.ordersToday ?? "—", "All order channels", "pink"], [CreditCard, "Order value today", stats ? money(stats.orderValueToday) : "—", "Excluding cancelled orders", "cream"], [PackageCheck, "In the kitchen", stats?.activeOrders ?? "—", "Orders to take care of", "sage"], [Users, "Your customers", stats?.totalCustomers ?? "—", "Across all orders", "lavender"]].map(([Icon, title, value, note, tint]) => <div className="stat-card" key={title}><div className={`stat-icon ${tint}`}><Icon size={18} /></div><span className="stat-title">{title}</span><strong>{value}</strong><small>{note}</small></div>)}</div><div className="admin-section-heading"><div><h2>Recent orders</h2><p>A little peek at what's on the table.</p></div><button className="text-action" onClick={() => setView("orders")}>All orders <ArrowRight size={15} /></button></div><div className="orders-table-wrap"><OrderTable orders={recentOrders} loading={loading} compact /></div><div className="admin-note"><Sparkles size={17} /><span><strong>Every order, one place.</strong> Website, walk-in, phone and WhatsApp orders all meet in the same kitchen queue.</span></div></>;
+}
+
+function OrdersView({ orders, statusFilter, setStatusFilter, onAdvance, loading, onRefresh }) {
+  const filters = ["all", "new", "confirmed", "in_production", "quality_check", "ready", "completed"];
+  return <><div className="admin-page-heading"><div><span className="eyebrow">THE HEART OF YOUR BAKERY</span><h1>Orders</h1><p>Every cake, from every channel, in one place.</p></div><button className="button button-outline" onClick={onRefresh}><Filter size={15} /> Refresh orders</button></div><div className="order-filters">{filters.map((filter) => <button key={filter} className={statusFilter === filter ? "filter-chip chosen" : "filter-chip"} onClick={() => setStatusFilter(filter)}>{filter === "all" ? "All orders" : statusNames[filter]}</button>)}</div><div className="orders-table-wrap"><OrderTable orders={orders} loading={loading} onAdvance={onAdvance} /></div></>;
+}
+
+function OrderTable({ orders, loading, onAdvance, compact = false }) {
+  if (loading && orders.length === 0) return <div className="table-state"><span className="loader" />Loading orders...</div>;
+  if (!orders.length) return <div className="table-state"><span className="table-empty-icon"><PackageCheck size={22} /></span><strong>No orders just yet</strong><span>Once a customer places an order, you'll find it here.</span></div>;
+  return <table className="orders-table"><thead><tr><th>ORDER</th><th>YOUR CUSTOMER</th><th>FROM</th><th>CAKE & SIZE</th><th>TOTAL</th><th>STATUS</th>{!compact && <th>NEXT STEP</th>}</tr></thead><tbody>{orders.map((order) => <tr key={order.id}><td><strong className="order-id">{order.public_id}</strong><small>{new Date(order.created_at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</small></td><td><strong>{order.customer_name}</strong><small>{order.phone}</small></td><td><span className={`source-pill source-${order.source}`}>{order.source}</span></td><td><strong>{order.items?.[0]?.product_name || "—"}{order.items?.length > 1 ? ` + ${order.items.length - 1} more` : ""}</strong><small>{order.items?.[0]?.quantity} × {order.items?.[0]?.weight}</small></td><td><strong>{money(order.total)}</strong><small>{order.payment_method.toUpperCase()} · pay at bakery</small></td><td><span className={`status-pill status-${order.status}`}>{statusNames[order.status]}</span></td>{!compact && <td>{nextStatus[order.status] ? <button className="next-step" onClick={() => onAdvance(order, nextStatus[order.status])}>Move to {statusNames[nextStatus[order.status]]} <ChevronRight size={14} /></button> : <span className="no-next-step">{order.status === "completed" ? "All done" : "—"}</span>}</td>}</tr>)}</tbody></table>;
+}
+
+function PosView({ products, onCreated }) {
+  const [query, setQuery] = useState("");
+  const [selected, setSelected] = useState(null);
+  const [weight, setWeight] = useState("0.5kg");
+  const [quantity, setQuantity] = useState(1);
+  const [items, setItems] = useState([]);
+  const [customer, setCustomer] = useState({ name: "Walk-in customer", phone: "" });
+  const [source, setSource] = useState("walk-in");
+  const [paymentMethod, setPaymentMethod] = useState("upi");
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState("");
+  const availableProducts = products.filter((product) => product.halfPrice && product.name.toLowerCase().includes(query.toLowerCase()));
+  const total = items.reduce((sum, item) => sum + item.price * item.quantity, 0);
+  const addItem = () => {
+    if (!selected) return;
+    const price = weight === "0.5kg" ? selected.halfPrice : selected.kiloPrice;
+    setItems((current) => [...current, { productId: selected.id, name: selected.name, weight, price, quantity }]);
+    setSelected(null); setQuantity(1); setQuery("");
+  };
+  const submit = async (event) => {
+    event.preventDefault();
+    if (!items.length) { setError("Add at least one cake to this order."); return; }
+    setError(""); setSubmitting(true);
+    try {
+      await api("/api/admin/orders", { method: "POST", body: JSON.stringify({ customer, items: items.map((item) => ({ productId: item.productId, weight: item.weight, quantity: item.quantity })), fulfillment: "pickup", source, paymentMethod }) });
+      setItems([]); setCustomer({ name: "Walk-in customer", phone: "" });
+      onCreated();
+    } catch (err) { setError(err.message); }
+    finally { setSubmitting(false); }
+  };
+  return <><div className="admin-page-heading"><div><span className="eyebrow">ONE COUNTER, ONE ORDER SYSTEM</span><h1>Counter sale</h1><p>Ring up a walk-in, phone or WhatsApp order.</p></div><span className="pos-open-badge"><span /> READY FOR ORDERS</span></div><form className="pos-layout" onSubmit={submit}><div className="pos-left"><div className="pos-block-heading"><div><h2>Add a cake</h2><p>Search your bakery menu.</p></div><label className="search-field pos-search"><Search size={15} /><input value={query} onChange={(event) => { setQuery(event.target.value); setSelected(null); }} placeholder="Find a flavour" /></label></div><div className="pos-product-list">{availableProducts.slice(0, 8).map((product) => <button type="button" className={`pos-product ${selected?.id === product.id ? "pos-product-selected" : ""}`} key={product.id} onClick={() => setSelected(product)}><img src={product.imageUrl} alt="" /><span><strong>{product.name}</strong><small>½ kg from {money(product.halfPrice)}</small></span><Plus size={16} /></button>)}{availableProducts.length === 0 && <p className="pos-no-results">No matching cakes. Try another flavour.</p>}</div>{selected && <div className="pos-selection"><div><strong>{selected.name}</strong><button type="button" className="icon-button" onClick={() => setSelected(null)} aria-label="Remove selected product"><X size={16} /></button></div><div className="pos-selection-controls"><select value={weight} onChange={(event) => setWeight(event.target.value)}><option value="0.5kg">½ kg · {money(selected.halfPrice)}</option><option value="1kg">1 kg · {money(selected.kiloPrice)}</option></select><div className="quantity-control"><button type="button" onClick={() => setQuantity(Math.max(1, quantity - 1))}><Minus size={13} /></button><span>{quantity}</span><button type="button" onClick={() => setQuantity(Math.min(20, quantity + 1))}><Plus size={13} /></button></div><button type="button" className="text-action" onClick={addItem}>Add to order <ArrowRight size={14} /></button></div></div>}</div><div className="pos-right"><div className="pos-ticket"><div className="ticket-heading"><span><ShoppingBag size={17} /> CURRENT ORDER</span><strong>{items.length} item{items.length === 1 ? "" : "s"}</strong></div>{items.length === 0 ? <div className="ticket-empty"><CakeSlice size={24} /><span>Choose a cake to<br />start this order.</span></div> : <div className="ticket-items">{items.map((item, index) => <div className="ticket-item" key={`${item.productId}-${index}`}><div><strong>{item.name}</strong><small>{item.quantity} × {item.weight}</small></div><strong>{money(item.price * item.quantity)}</strong><button type="button" onClick={() => setItems((current) => current.filter((_, itemIndex) => itemIndex !== index))} aria-label={`Remove ${item.name}`}><X size={14} /></button></div>)}</div>}<div className="ticket-fields"><label>Order channel<select value={source} onChange={(event) => setSource(event.target.value)}><option value="walk-in">Walk-in</option><option value="phone">Phone</option><option value="whatsapp">WhatsApp</option></select></label><label>Customer name<input required minLength="2" maxLength="100" value={customer.name} onChange={(event) => setCustomer({ ...customer, name: event.target.value })} /></label><label>Phone number<input required minLength="7" maxLength="25" value={customer.phone} onChange={(event) => setCustomer({ ...customer, phone: event.target.value })} placeholder="+91" /></label><label>Payment at bakery<select value={paymentMethod} onChange={(event) => setPaymentMethod(event.target.value)}><option value="upi">UPI</option><option value="cash">Cash</option></select></label></div><div className="ticket-total"><span>Total</span><strong>{money(total)}</strong></div>{error && <div className="form-error" role="alert">{error}</div>}<button disabled={submitting} className="button button-primary button-full">{submitting ? "Saving order…" : <>Add to central orders <ArrowRight size={15} /></>}</button><p className="ticket-footnote">This sale joins the same production queue as online orders.</p></div></div></form></>;
+}
+
+function MenuView({ products }) {
+  return <><div className="admin-page-heading"><div><span className="eyebrow">A LITTLE SOMETHING FOR EVERYONE</span><h1>Menu & prices</h1><p>Your current cake menu and pricing, in one place.</p></div><span className="menu-count">{products.length} MENU ITEMS</span></div><div className="menu-admin-list">{products.map((product) => <div className="menu-admin-row" key={product.id}><img src={product.imageUrl} alt="" /><div className="menu-admin-name"><strong>{product.name}</strong><small>{product.category}{product.featured ? " · Bakery favourite" : ""}</small></div>{product.halfPrice ? <><span><small>½ kg</small><strong>{money(product.halfPrice)}</strong></span><span><small>1 kg</small><strong>{money(product.kiloPrice)}</strong></span></> : <span className="enquire-admin">Price on enquiry</span>}</div>)}</div><p className="menu-admin-note"><BadgeCheck size={16} /> Prices shown are from the supplied Chanda Bakery menu. Dry cake prices were not listed; please confirm directly before selling.</p></>;
+}
+
+function App() {
+  const [products, setProducts] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const [confirmation, setConfirmation] = useState(null);
+  const admin = window.location.pathname.startsWith("/admin");
+  const account = window.location.pathname.startsWith("/account");
+  useEffect(() => {
+    localStorage.removeItem("chanda-customer-token");
+    localStorage.removeItem("chanda-owner-token");
+    localStorage.removeItem("chanda-customer");
+    api("/api/products").then(setProducts).catch((error) => setLoadError(error.message)).finally(() => setLoading(false));
+  }, []);
+  if (admin) return <Admin products={products} />;
+  if (account) return <CustomerAccount />;
+  if (loading) return <div className="page-loading"><span className="loader" />Setting the table...</div>;
+  if (loadError) return <div className="page-error"><CakeSlice size={28} /><h1>We'll be right back.</h1><p>{loadError}</p><button className="button button-primary" onClick={() => window.location.reload()}>Try again</button></div>;
+  return <><Shop products={products} onOrderPlaced={setConfirmation} />{confirmation && <OrderConfirmation order={confirmation} onClose={() => setConfirmation(null)} />}</>;
+}
+
+export default App;
