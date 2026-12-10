@@ -74,6 +74,26 @@ export async function api(url, options = {}) {
     }
   }
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || "Something went wrong. Please try again.");
+  if (!response.ok) {
+    const error = new Error(data.error || "Something went wrong. Please try again.");
+    error.status = response.status;
+    throw error;
+  }
   return data;
+}
+
+export async function fetchSessionUser() {
+  try {
+    const data = await api("/api/auth/session");
+    return data.user || null;
+  } catch (error) {
+    if (error.status !== 404) throw error;
+    try {
+      const fallback = await api("/api/auth/me");
+      return fallback.user || null;
+    } catch (meError) {
+      if (meError.status === 401) return null;
+      throw meError;
+    }
+  }
 }

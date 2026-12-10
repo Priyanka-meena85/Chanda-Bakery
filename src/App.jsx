@@ -6,7 +6,7 @@ import {
   Store, UserRound, X
 } from "lucide-react";
 import { createAssistantReply } from "./bakery-assistant.js";
-import { api } from "./api.js";
+import { api, fetchSessionUser } from "./api.js";
 import { seedProducts } from "../server/seed.js";
 import {
   Brand, celebrationAddons, directionsUrl, fallbackOperations, googleListingUrl,
@@ -938,7 +938,7 @@ function App() {
     localStorage.removeItem("chanda-customer");
     syncCatalog();
     if (!admin && !account) {
-      api("/api/auth/session").then(({ user }) => {
+      fetchSessionUser().then((user) => {
         if (user?.role === "customer") setCurrentCustomer(user);
       }).catch(() => {});
     }

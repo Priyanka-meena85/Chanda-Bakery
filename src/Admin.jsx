@@ -5,7 +5,7 @@ import {
   MessageCircle, Minus, PackageCheck, Pencil, Phone, Plus, Save,
   Search, Settings2, ShieldCheck, ShoppingBag, Sparkles, Store, Users, X
 } from "lucide-react";
-import { api } from "./api.js";
+import { api, fetchSessionUser } from "./api.js";
 import { downloadCsv } from "./csv.js";
 import { Brand, PasswordInput, minimumIndiaDateTime, money, nextStatus, statusNames } from "./shared.jsx";
 
@@ -47,8 +47,8 @@ export default function Admin({ products }) {
     Promise.all([
       api("/api/auth/status"),
       api("/api/auth/mfa/pending"),
-      api("/api/auth/session").catch(() => ({ user: null }))
-    ]).then(([status, pendingMfa, session]) => {
+      fetchSessionUser().catch(() => null)
+    ]).then(([status, pendingMfa, sessionUser]) => {
       if (!active) return;
       setSetupRequired(status.setupRequired);
       if (status.setupRequired) {
@@ -56,10 +56,10 @@ export default function Admin({ products }) {
         setAuthForm((current) => ({ ...current, role: "owner" }));
       }
       setMfaStep(pendingMfa.mfaStep);
-      if (session?.user && ["owner", "staff"].includes(session.user.role)) {
-        setCurrentUser(session.user);
+      if (sessionUser && ["owner", "staff"].includes(sessionUser.role)) {
+        setCurrentUser(sessionUser);
         setAuthenticated(true);
-      } else if (session?.user) {
+      } else if (sessionUser) {
         setAuthError("This is a customer account. Sign in with an owner or staff account.");
       }
     }).catch((err) => {
@@ -96,11 +96,15 @@ export default function Admin({ products }) {
         api("/api/admin/products")
       ];
       if (currentUser.role === "owner") {
+        const optionalGet = (path, fallbackValue) => api(path).catch((requestError) => {
+          if (requestError.status === 404) return fallbackValue;
+          throw requestError;
+        });
         baseRequests.push(
-          api("/api/admin/owner-applications"),
-          api("/api/admin/team-requests"),
-          api("/api/admin/analytics?days=30"),
-          api("/api/admin/staff")
+          optionalGet("/api/admin/owner-applications", []),
+          optionalGet("/api/admin/team-requests", []),
+          optionalGet("/api/admin/analytics?days=30", null),
+          optionalGet("/api/admin/staff", [])
         );
       }
       const [orderData, statsData, productData, applicationData = [], teamData = [], analyticsData = null, staffData = []] = await Promise.all(baseRequests);

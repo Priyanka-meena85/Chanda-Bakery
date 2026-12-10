@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { ArrowLeft, ArrowRight, CakeSlice, Check, MessageCircle, ShieldCheck, ShoppingBag, UserRound } from "lucide-react";
-import { api } from "./api.js";
+import { api, fetchSessionUser } from "./api.js";
 import { Brand, PasswordInput, money, statusNames, whatsappEnquiryUrl } from "./shared.jsx";
 
 export default function CustomerAccount() {
@@ -20,14 +20,19 @@ export default function CustomerAccount() {
 
   useEffect(() => {
     let active = true;
-    api("/api/auth/session").then(({ user: currentUser }) => {
+    fetchSessionUser().then((currentUser) => {
       if (!active || !currentUser) return;
+      if (["owner", "staff"].includes(currentUser.role)) {
+        setUser(currentUser);
+        setOwnerSession(true);
+        window.location.replace("/admin");
+        return;
+      }
       setUser(currentUser);
-      setOwnerSession(["owner", "staff"].includes(currentUser.role));
       setAuthenticated(currentUser.role === "customer");
     }).catch((requestError) => {
       if (!active) return;
-      if (requestError.message !== "Please sign in to continue.") setError(requestError.message);
+      setError(requestError.message);
     }).finally(() => {
       if (active) setAuthLoading(false);
     });
@@ -77,6 +82,7 @@ export default function CustomerAccount() {
         setOwnerSession(true);
         setOwnerMfaStep(response.mfaStep || null);
         setUser(response.user);
+        window.location.replace("/admin");
         return;
       }
       setUser(response.user);
