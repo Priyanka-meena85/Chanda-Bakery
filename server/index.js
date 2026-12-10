@@ -45,10 +45,19 @@ import { generateTotpSecret, totpProvisioningUri, verifyTotp } from "./totp.js";
 
 const app = express();
 const port = Number(process.env.PORT || 4000);
-const jwtSecret = process.env.JWT_SECRET;
-const bakeryProxyToken = process.env.BAKERY_PROXY_TOKEN;
+const jwtSecret = process.env.JWT_SECRET?.trim();
+const ownerSetupToken = process.env.OWNER_SETUP_TOKEN?.trim();
+const bakeryProxyToken = process.env.BAKERY_PROXY_TOKEN?.trim();
 const production = process.env.NODE_ENV === "production";
-const allowedOrigins = (process.env.CORS_ORIGIN || "http://localhost:5173").split(",").map((origin) => origin.trim()).filter(Boolean);
+const defaultProductionOrigin = "https://chanda-bakery.vercel.app";
+if (production && !process.env.CORS_ORIGIN?.trim()) {
+  console.warn(`CORS_ORIGIN is not set; defaulting to ${defaultProductionOrigin}.`);
+}
+const rawCorsOrigin = process.env.CORS_ORIGIN?.trim() || (production ? defaultProductionOrigin : "http://localhost:5173");
+const allowedOrigins = rawCorsOrigin
+  .split(",")
+  .map((origin) => origin.trim().replace(/\/+$/, ""))
+  .filter(Boolean);
 const allowedOriginSet = new Set(allowedOrigins);
 const clientDirectory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "dist");
 
@@ -72,14 +81,11 @@ function isStrongSecret(value) {
 if (!isStrongSecret(jwtSecret)) {
   throw new Error("JWT_SECRET must be a unique random value of at least 32 characters. Generate one with: node -e \"console.log(require('node:crypto').randomBytes(48).toString('base64url'))\"");
 }
-if (process.env.OWNER_SETUP_TOKEN && (!isStrongSecret(process.env.OWNER_SETUP_TOKEN) || process.env.OWNER_SETUP_TOKEN === jwtSecret)) {
+if (ownerSetupToken && (!isStrongSecret(ownerSetupToken) || ownerSetupToken === jwtSecret)) {
   throw new Error("OWNER_SETUP_TOKEN must be a different unique random value of at least 32 characters.");
 }
 if (bakeryProxyToken && !isStrongSecret(bakeryProxyToken)) {
   throw new Error("BAKERY_PROXY_TOKEN must be a unique random value of at least 32 characters.");
-}
-if (production && !process.env.CORS_ORIGIN) {
-  throw new Error("Set CORS_ORIGIN to the exact production storefront origin before starting in production.");
 }
 if (allowedOrigins.length === 0 || allowedOrigins.some((origin) => origin === "*" || new URL(origin).origin !== origin)) {
   throw new Error("CORS_ORIGIN must contain exact origins without paths or wildcards.");
@@ -358,7 +364,7 @@ app.get("/api/operations", (_request, response) => {
 });
 app.get("/api/auth/status", (_request, response) => response.json({
   setupRequired: countOwners() === 0,
-  ownerSetupConfigured: Boolean(process.env.OWNER_SETUP_TOKEN)
+  ownerSetupConfigured: Boolean(ownerSetupToken)
 }));
 app.get("/api/auth/mfa/pending", (request, response) => {
   const setupUser = getPreAuthUser(request, "setup");
@@ -413,7 +419,7 @@ app.post("/api/auth/logout", (_request, response) => {
 app.post("/api/auth/setup", setupLimiter, async (request, response) => {
   const parsed = ownerSetupSchema.safeParse(request.body);
   if (!parsed.success) return response.status(400).json({ error: "Enter your name, email, password, and owner setup key." });
-  const setupSecret = process.env.OWNER_SETUP_TOKEN;
+  const setupSecret = ownerSetupToken;
   if (!setupSecret) return response.status(503).json({ error: "Owner setup is not configured. Set OWNER_SETUP_TOKEN on the server." });
   if (!isSetupTokenValid(parsed.data.setupToken, setupSecret)) return response.status(403).json({ error: "The owner setup key is incorrect." });
   if (countOwners() > 0) return response.status(409).json({ error: "Owner setup is already complete. Please sign in." });
@@ -582,12 +588,14 @@ app.patch("/api/admin/orders/:id/status", requireOwner, (request, response) => {
 });
 
 await initializeDatabase();
-if (production) {
-  const indexFile = path.join(clientDirectory, "index.html");
-  if (!fs.existsSync(indexFile)) throw new Error("Build the storefront with `npm run build` before starting in production.");
+const indexFile = path.join(clientDirectory, "index.html");
+if (production && fs.existsSync(indexFile)) {
   app.use(express.static(clientDirectory));
   app.get(/^(?!\/api\/).*/, (_request, response) => response.sendFile(indexFile));
+} else if (production) {
+  console.warn("dist/index.html not found; running in API-only mode.");
+  app.get("/", (_request, response) => response.json({ status: "ok", service: "chanda-bakery-api" }));
 }
 app.listen(port, "0.0.0.0", () => {
-  console.log(`Chanda Bakery API listening on http://localhost:${port}`);
+  console.log(`Chanda Bakery API listening on http://0.0.0.0:${port}`);
 });

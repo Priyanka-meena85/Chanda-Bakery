@@ -6,8 +6,9 @@ import { seedProducts } from "./seed.js";
 import { canTransitionOrder } from "./order-workflow.js";
 
 const serverDirectory = path.dirname(fileURLToPath(import.meta.url));
-const configuredPath = process.env.DATABASE_PATH || "./data/chanda.sqlite";
-const databasePath = path.resolve(process.cwd(), configuredPath);
+const configuredPath = process.env.DATABASE_PATH?.trim() || "./data/chanda.sqlite";
+const fallbackDatabasePath = path.resolve(serverDirectory, "..", "data", "chanda.sqlite");
+let databasePath = path.resolve(process.cwd(), configuredPath);
 
 let database;
 
@@ -82,7 +83,15 @@ export async function initializeDatabase() {
   const SQL = await initSqlJs({
     locateFile: (file) => path.join(serverDirectory, "..", "node_modules", "sql.js", "dist", file)
   });
-  fs.mkdirSync(path.dirname(databasePath), { recursive: true });
+  try {
+    fs.mkdirSync(path.dirname(databasePath), { recursive: true });
+    fs.accessSync(path.dirname(databasePath), fs.constants.W_OK);
+  } catch (error) {
+    if (databasePath === fallbackDatabasePath) throw error;
+    console.warn(`DATABASE_PATH "${databasePath}" is not writable (${error.code || error.message}); falling back to "${fallbackDatabasePath}".`);
+    databasePath = fallbackDatabasePath;
+    fs.mkdirSync(path.dirname(databasePath), { recursive: true });
+  }
   database = fs.existsSync(databasePath)
     ? new SQL.Database(new Uint8Array(fs.readFileSync(databasePath)))
     : new SQL.Database();

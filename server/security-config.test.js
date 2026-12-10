@@ -38,8 +38,8 @@ test("server rate limiting avoids ERR_ERL_PERMISSIVE_TRUST_PROXY when proxy toke
   const port = 4590 + Math.floor(Math.random() * 400);
   const jwtSecret = "A9kLmP2qRtV7xYz3BcDfGhJkMnPqRsTvWxYz123456";
   const proxyToken = "Z8nKpQ4wSyU6vXz2CdFgHjKmNpQrStVwXyZ9876543";
-  const child = spawn(process.execPath, ["server/index.js"], {
-    cwd: process.cwd(),
+  const child = spawn(process.execPath, [path.join(process.cwd(), "server", "index.js")], {
+    cwd: isolatedCwd,
     env: {
       ...process.env,
       PORT: String(port),
@@ -93,6 +93,56 @@ test("server rate limiting avoids ERR_ERL_PERMISSIVE_TRUST_PROXY when proxy toke
     });
     assert.equal(loginRes.status, 401);
     assert.doesNotMatch(stderr, /ERR_ERL_PERMISSIVE_TRUST_PROXY/);
+  } finally {
+    child.kill();
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test("production server normalizes trailing slash in CORS_ORIGIN and passes health check", async () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "chanda-prod-boot-"));
+  const port = 4990 + Math.floor(Math.random() * 400);
+  const jwtSecret = "A9kLmP2qRtV7xYz3BcDfGhJkMnPqRsTvWxYz123456";
+  const env = {
+    ...process.env,
+    PORT: String(port),
+    NODE_ENV: "production",
+    DATABASE_PATH: path.join(tempDir, "prod.sqlite"),
+    JWT_SECRET: jwtSecret,
+    CORS_ORIGIN: "https://chanda-bakery.vercel.app/"
+  };
+  delete env.BAKERY_PROXY_TOKEN;
+  delete env.OWNER_SETUP_TOKEN;
+
+  const child = spawn(process.execPath, [path.join(process.cwd(), "server", "index.js")], {
+    cwd: isolatedCwd,
+    env,
+    stdio: ["ignore", "pipe", "pipe"]
+  });
+
+  let stdout = "";
+  let stderr = "";
+  child.stdout.on("data", (chunk) => { stdout += chunk.toString(); });
+  child.stderr.on("data", (chunk) => { stderr += chunk.toString(); });
+
+  try {
+    await new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error(`Production server did not start: ${stderr}`)), 10000);
+      child.stdout.on("data", () => {
+        if (stdout.includes("listening on")) {
+          clearTimeout(timeout);
+          resolve();
+        }
+      });
+      child.on("exit", (code) => {
+        clearTimeout(timeout);
+        reject(new Error(`Production server exited early (${code}): ${stderr}`));
+      });
+    });
+
+    const healthRes = await fetch(`http://127.0.0.1:${port}/api/health`);
+    assert.equal(healthRes.status, 200);
+    assert.deepEqual(await healthRes.json(), { status: "ok" });
   } finally {
     child.kill();
     fs.rmSync(tempDir, { recursive: true, force: true });
