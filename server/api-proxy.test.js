@@ -164,3 +164,42 @@ test("Vercel API proxy resolves multi-segment rewritten paths and blocks direct 
     else process.env.BAKERY_PROXY_TOKEN = previousToken;
   }
 });
+
+test("Vercel API proxy blocks mismatched origins and edge-caches public catalog GETs", async () => {
+  const previousBackend = process.env.BAKERY_API_URL;
+  const previousToken = process.env.BAKERY_PROXY_TOKEN;
+  const previousFetch = globalThis.fetch;
+  let capturedHeaders;
+  process.env.BAKERY_API_URL = "https://chanda-api.onrender.com";
+  process.env.BAKERY_PROXY_TOKEN = "private-proxy-secret";
+  globalThis.fetch = async (_url, options) => {
+    capturedHeaders = options.headers;
+    return new Response(JSON.stringify([{ id: "cake-1" }]), {
+      status: 200,
+      headers: {
+        "Content-Type": "application/json",
+        "Set-Cookie": "chanda_csrf=secret; Path=/"
+      }
+    });
+  };
+
+  try {
+    const evil = await proxy.fetch(new Request("https://chanda-bakery-preview.vercel.app/api/auth/register", {
+      method: "POST",
+      headers: { Origin: "https://evil.example" }
+    }));
+    assert.equal(evil.status, 403);
+
+    const catalog = await proxy.fetch(new Request("https://chanda-bakery-preview.vercel.app/api/products"));
+    assert.equal(catalog.status, 200);
+    assert.equal(capturedHeaders.get("x-chanda-proxy-host"), "chanda-bakery-preview.vercel.app");
+    assert.equal(catalog.headers.get("cache-control"), "public, s-maxage=60, stale-while-revalidate=300");
+    assert.equal(catalog.headers.getSetCookie().length, 0);
+  } finally {
+    globalThis.fetch = previousFetch;
+    if (previousBackend === undefined) delete process.env.BAKERY_API_URL;
+    else process.env.BAKERY_API_URL = previousBackend;
+    if (previousToken === undefined) delete process.env.BAKERY_PROXY_TOKEN;
+    else process.env.BAKERY_PROXY_TOKEN = previousToken;
+  }
+});

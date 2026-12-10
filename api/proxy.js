@@ -36,6 +36,10 @@ export default {
     }
 
     const incomingUrl = new URL(request.url);
+    const requestOrigin = request.headers.get("origin");
+    if (requestOrigin && requestOrigin !== incomingUrl.origin) {
+      return proxyError(403, "This request origin is not allowed.");
+    }
     const rewrittenPath = incomingUrl.searchParams.get("__bakery_path");
     if (rewrittenPath !== null) {
       incomingUrl.searchParams.delete("__bakery_path");
@@ -57,6 +61,7 @@ export default {
       const value = request.headers.get(name);
       if (value) headers.set(name, value);
     }
+    headers.set("x-chanda-proxy-host", incomingUrl.host);
     const clientIp = request.headers.get("x-forwarded-for") || request.headers.get("x-real-ip");
     if (clientIp) headers.set("x-forwarded-for", clientIp);
     headers.set("x-chanda-proxy-token", proxyToken);
@@ -82,7 +87,13 @@ export default {
       responseHeaders.delete("content-encoding");
       responseHeaders.delete("content-length");
       responseHeaders.delete("transfer-encoding");
-      responseHeaders.set("Cache-Control", "no-store");
+      const isPublicCatalogRead = request.method === "GET" && (targetPath === "/api/products" || targetPath === "/api/operations");
+      if (isPublicCatalogRead && upstreamResponse.ok) {
+        responseHeaders.delete("set-cookie");
+        responseHeaders.set("Cache-Control", "public, s-maxage=60, stale-while-revalidate=300");
+      } else {
+        responseHeaders.set("Cache-Control", "no-store");
+      }
       const responseBody = [204, 205, 304].includes(upstreamResponse.status) ? null : upstreamResponse.body;
       return new Response(responseBody, {
         status: upstreamResponse.status,

@@ -48,7 +48,6 @@ import { generateTotpSecret, totpProvisioningUri, verifyTotp } from "./totp.js";
 const app = express();
 const port = Number(process.env.PORT || 4000);
 const jwtSecret = process.env.JWT_SECRET?.trim();
-const ownerSetupToken = process.env.OWNER_SETUP_TOKEN?.trim();
 const bakeryProxyToken = process.env.BAKERY_PROXY_TOKEN?.trim();
 const production = process.env.NODE_ENV === "production";
 const defaultProductionOrigin = "https://chanda-bakery.vercel.app";
@@ -62,6 +61,23 @@ const allowedOrigins = rawCorsOrigin
   .filter(Boolean);
 const allowedOriginSet = new Set(allowedOrigins);
 const clientDirectory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "dist");
+
+function isAllowedRequestOrigin(origin, request) {
+  if (!origin) return true;
+  if (allowedOriginSet.has(origin)) return true;
+  if (bakeryProxyToken) {
+    try {
+      const originUrl = new URL(origin);
+      const proxiedHost = request.get("X-Chanda-Proxy-Host");
+      if (originUrl.protocol === "https:" && proxiedHost && originUrl.host === proxiedHost) {
+        return true;
+      }
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
 
 function secretEntropy(value) {
   const counts = new Map();
@@ -111,7 +127,7 @@ if (bakeryProxyToken) {
 }
 app.use((request, response, next) => {
   const writes = ["POST", "PUT", "PATCH", "DELETE"].includes(request.method);
-  if (writes && request.headers.origin && !allowedOriginSet.has(request.headers.origin)) {
+  if (writes && request.headers.origin && !isAllowedRequestOrigin(request.headers.origin, request)) {
     return response.status(403).json({ error: "This request origin is not allowed." });
   }
   if (!writes) {
@@ -420,7 +436,7 @@ app.post("/api/auth/setup", setupLimiter, async (request, response) => {
   if (countOwners() > 0) return response.status(409).json({ error: "An owner account already exists. Sign up or sign in instead." });
   if (findUserByEmail(parsed.data.email)) return response.status(409).json({ error: "That email already has an account. Please sign in instead." });
   try {
-    const passwordHash = await bcrypt.hash(parsed.data.password, 12);
+    const passwordHash = await bcrypt.hash(parsed.data.password, 10);
     if (countOwners() > 0) return response.status(409).json({ error: "An owner account already exists. Sign up or sign in instead." });
     const user = createUser({ ...parsed.data, passwordHash, role: "owner", approvalStatus: "approved" });
     response.status(201).json({ user, pendingApproval: false });
@@ -435,7 +451,7 @@ app.post("/api/auth/register", authLimiter, async (request, response) => {
   if (!parsed.success) return response.status(400).json({ error: "Enter your name, a valid email, and a password with at least 8 characters." });
   if (findUserByEmail(parsed.data.email)) return response.status(409).json({ error: "That email already has an account. Please sign in instead." });
   try {
-    const passwordHash = await bcrypt.hash(parsed.data.password, 12);
+    const passwordHash = await bcrypt.hash(parsed.data.password, 10);
     if (findUserByEmail(parsed.data.email)) return response.status(409).json({ error: "That email already has an account. Please sign in instead." });
     const requestedRole = parsed.data.role;
     const isFirstOwner = requestedRole === "owner" && countOwners() === 0;

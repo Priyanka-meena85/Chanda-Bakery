@@ -1,6 +1,6 @@
-const chocolateImage = "https://images.unsplash.com/photo-1578985545062-69928b1d9587?auto=format&fit=crop&w=900&q=85";
-const celebrationImage = "https://images.unsplash.com/photo-1571115177098-24ec42ed204d?auto=format&fit=crop&w=900&q=85";
-const berryImage = "https://images.unsplash.com/photo-1565958011703-44f9829ba187?auto=format&fit=crop&w=900&q=85";
+const chocolateImage = "https://images.unsplash.com/photo-1578985545062-69928b1d9587?auto=format&fit=crop&fm=webp&w=600&q=75";
+const celebrationImage = "https://images.unsplash.com/photo-1571115177098-24ec42ed204d?auto=format&fit=crop&fm=webp&w=600&q=75";
+const berryImage = "https://images.unsplash.com/photo-1565958011703-44f9829ba187?auto=format&fit=crop&fm=webp&w=600&q=75";
 
 export const seedProducts = [
   ["Hazelnut Truffle", "Chocolate", 750, 1500, chocolateImage, true],

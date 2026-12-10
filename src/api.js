@@ -4,18 +4,25 @@ function cookieValue(name) {
 }
 
 const defaultTimeoutMs = 12000;
+let csrfPromise = null;
 
-export async function api(url, options = {}) {
-  const { timeoutMs = defaultTimeoutMs, signal: callerSignal, ...fetchOptions } = options;
-  const method = (fetchOptions.method || "GET").toUpperCase();
-  const headers = {
-    ...(fetchOptions.body ? { "Content-Type": "application/json" } : {}),
-    ...fetchOptions.headers
-  };
-  if (["POST", "PUT", "PATCH", "DELETE"].includes(method)) {
-    const csrfToken = cookieValue("chanda_csrf");
-    if (csrfToken) headers["X-CSRF-Token"] = csrfToken;
+async function ensureCsrfToken(signal) {
+  let token = cookieValue("chanda_csrf");
+  if (token) return token;
+  if (!csrfPromise) {
+    csrfPromise = fetch("/api/auth/status", {
+      credentials: "include",
+      cache: "no-store",
+      signal
+    }).catch(() => null).finally(() => {
+      csrfPromise = null;
+    });
   }
+  await csrfPromise;
+  return cookieValue("chanda_csrf");
+}
+
+async function fetchWithTimeout(url, fetchOptions, timeoutMs, callerSignal) {
   const controller = new AbortController();
   const abortFromCaller = () => controller.abort(callerSignal?.reason);
   if (callerSignal) {
@@ -23,12 +30,10 @@ export async function api(url, options = {}) {
     else callerSignal.addEventListener("abort", abortFromCaller, { once: true });
   }
   const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs);
-  let response;
   try {
-    response = await fetch(url, {
+    return await fetch(url, {
       ...fetchOptions,
       credentials: "include",
-      headers,
       signal: controller.signal
     });
   } catch (error) {
@@ -39,6 +44,34 @@ export async function api(url, options = {}) {
   } finally {
     globalThis.clearTimeout(timer);
     callerSignal?.removeEventListener("abort", abortFromCaller);
+  }
+}
+
+export async function api(url, options = {}) {
+  const { timeoutMs = defaultTimeoutMs, signal: callerSignal, ...fetchOptions } = options;
+  const method = (fetchOptions.method || "GET").toUpperCase();
+  const isMutation = ["POST", "PUT", "PATCH", "DELETE"].includes(method);
+  const headers = {
+    ...(fetchOptions.body ? { "Content-Type": "application/json" } : {}),
+    ...fetchOptions.headers
+  };
+  if (isMutation) {
+    const csrfToken = await ensureCsrfToken(callerSignal);
+    if (csrfToken) headers["X-CSRF-Token"] = csrfToken;
+  }
+
+  let response;
+  try {
+    response = await fetchWithTimeout(url, { ...fetchOptions, headers }, timeoutMs, callerSignal);
+    if (!isMutation && [502, 503, 504].includes(response.status) && !callerSignal?.aborted) {
+      response = await fetchWithTimeout(url, { ...fetchOptions, headers }, timeoutMs, callerSignal);
+    }
+  } catch (error) {
+    if (!isMutation && !callerSignal?.aborted && error?.message?.includes("taking too long")) {
+      response = await fetchWithTimeout(url, { ...fetchOptions, headers }, timeoutMs, callerSignal);
+    } else {
+      throw error;
+    }
   }
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(data.error || "Something went wrong. Please try again.");
