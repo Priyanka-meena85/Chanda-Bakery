@@ -3,7 +3,7 @@ const formatPrice = (value) => Number(value).toLocaleString("en-IN");
 
 const contactAction = {
   label: "Message the bakery",
-  href: "https://wa.me/918193083083",
+  href: "https://wa.me/918193083083?text=Hi%2C%20I%20want%20to%20enquire",
   kind: "link"
 };
 
@@ -63,9 +63,20 @@ export function createAssistantReply(message, products) {
 
   if (/\b(order status|track|tracking|my order)\b/.test(text)) {
     return {
-      text: "I can't see live order updates here. Share your order number with the bakery team and they'll check it for you.",
-      actions: [contactAction]
+      text: "You can check live status using your Order ID (e.g. CB-00001) and last 4 digits of your phone in the Track Order section, or message our bakery team on WhatsApp.",
+      actions: [{ label: "Track order", kind: "track" }, contactAction]
     };
+  }
+
+  if (/\b(under 500|500|budget|affordable|cheap)\b/.test(text)) {
+    const budgetCakes = products.filter((product) => product.halfPrice && product.halfPrice <= 500).slice(0, 2);
+    if (budgetCakes.length) {
+      const names = budgetCakes.map((product) => `${product.name} (₹${formatPrice(product.halfPrice)})`).join(" and ");
+      return {
+        text: `Great value cakes under ₹500 for ½ kg include ${names}. Want to add one to your bag?`,
+        actions: budgetCakes.flatMap(cakeActions)
+      };
+    }
   }
 
   if (/\b(popular|favourite|favorite|recommend|suggest|help me choose|best seller)\b/.test(text)) {

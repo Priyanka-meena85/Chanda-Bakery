@@ -12,6 +12,12 @@ let databasePath = path.resolve(process.cwd(), configuredPath);
 
 let database;
 
+export const ADDON_CATALOG = {
+  candles: { id: "candles", label: "Sparkler & Party Candles", price: 40 },
+  topper: { id: "topper", label: "Happy Birthday Cake Topper", price: 60 },
+  knife: { id: "knife", label: "Cake Knife & Tissue Set", price: 25 }
+};
+
 const defaultBusinessSettings = {
   pickupEnabled: true,
   deliveryEnabled: false,
@@ -287,6 +293,29 @@ export function saveBusinessSettings(settings) {
   return getBusinessSettings();
 }
 
+export function createProduct(product) {
+  const maxIndexRow = row(
+    "SELECT COALESCE(MAX(CAST(SUBSTR(id, 6) AS INTEGER)), 0) AS max_id FROM products WHERE id LIKE 'cake-%'"
+  );
+  const id = `cake-${(maxIndexRow?.max_id || 0) + 1}`;
+  database.run(
+    `INSERT INTO products (id, name, category, half_price, kilo_price, image_url, featured, active)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      id,
+      product.name,
+      product.category,
+      product.halfPrice,
+      product.kiloPrice,
+      product.imageUrl,
+      product.featured ? 1 : 0,
+      product.active === false ? 0 : 1
+    ]
+  );
+  persist();
+  return mapProduct(row("SELECT * FROM products WHERE id = ?", [id]));
+}
+
 export function updateProduct(product) {
   database.run(
     `UPDATE products
@@ -308,6 +337,26 @@ export function listOrders() {
 
 export function getOrder(id) {
   return row("SELECT * FROM orders WHERE id = ?", [id]);
+}
+
+export function trackOrder(publicId, phoneLast4) {
+  const normalizedId = String(publicId || "").trim().toUpperCase();
+  const digits = String(phoneLast4 || "").replace(/\D/g, "");
+  if (!/^CB-\d{1,8}$/.test(normalizedId) || digits.length !== 4) return null;
+  const order = row("SELECT * FROM orders WHERE UPPER(public_id) = ?", [normalizedId]);
+  if (!order) return null;
+  const storedDigits = String(order.phone || "").replace(/\D/g, "");
+  if (!storedDigits.endsWith(digits)) return null;
+  return {
+    public_id: order.public_id,
+    status: order.status,
+    fulfillment: order.fulfillment,
+    total: order.total,
+    requested_at: order.requested_at,
+    created_at: order.created_at,
+    updated_at: order.updated_at,
+    items: rows("SELECT product_name, weight, quantity FROM order_items WHERE order_id = ?", [order.id])
+  };
 }
 
 function parseRequestedAt(value) {
@@ -339,7 +388,11 @@ export function createOrder({
   notes,
   customerUserId = null,
   requestedAt = null,
-  deliveryPostalCode = null
+  deliveryPostalCode = null,
+  eggPreference = null,
+  cakeMessage = null,
+  occasion = null,
+  addons = []
 }) {
   const orderItems = items.map((item) => {
     const product = getProduct(item.productId);
@@ -392,8 +445,20 @@ export function createOrder({
     }
   }
 
+  const uniqueAddons = [...new Set(Array.isArray(addons) ? addons : [])]
+    .map((id) => ADDON_CATALOG[id])
+    .filter(Boolean);
+  const addonTotal = uniqueAddons.reduce((sum, addon) => sum + addon.price, 0);
+  const noteParts = [];
+  if (eggPreference) noteParts.push(`Preference: ${eggPreference === "eggless" ? "Eggless" : "Classic (With Egg)"}`);
+  if (occasion) noteParts.push(`Occasion: ${occasion}`);
+  if (cakeMessage) noteParts.push(`Cake message: "${cakeMessage}"`);
+  if (uniqueAddons.length > 0) noteParts.push(`Add-ons: ${uniqueAddons.map((addon) => `${addon.label} (₹${addon.price})`).join(", ")}`);
+  if (notes) noteParts.push(notes);
+  const combinedNotes = noteParts.length ? noteParts.join(" · ") : null;
+
   const now = new Date().toISOString();
-  const total = subtotal + deliveryFee;
+  const total = subtotal + addonTotal + deliveryFee;
   database.run("BEGIN TRANSACTION");
   try {
     const customerId = upsertCustomer({ ...customer, userId: customerUserId, now }, "new-order");
@@ -406,7 +471,7 @@ export function createOrder({
       [
         customerUserId, customerId, customer.name, customer.phone, customer.email || null,
         customer.address || null, deliveryPostalCode || null, requested.storedAt, requested.serviceDate,
-        deliveryFee, fulfillment, source, paymentMethod, total, notes || null, now, now
+        deliveryFee, fulfillment, source, paymentMethod, total, combinedNotes, now, now
       ]
     );
     const publicId = `CB-${String(internalId).padStart(5, "0")}`;

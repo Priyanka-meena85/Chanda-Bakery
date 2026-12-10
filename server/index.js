@@ -13,9 +13,11 @@ import { z } from "zod";
 import { canTransitionOrder } from "./order-workflow.js";
 import { orderTransitions } from "./order-workflow.js";
 import {
+  ADDON_CATALOG,
   countOwners,
   createOrder,
   createOwnerApplication,
+  createProduct,
   createUser,
   consumeOwnerMfaStep,
   enableOwnerMfa,
@@ -39,6 +41,7 @@ import {
   reviewPendingTeamUser,
   saveBusinessSettings,
   savePendingMfaSecret,
+  trackOrder,
   updateCustomerProfile,
   updateProduct,
   updateOrderStatus
@@ -190,6 +193,13 @@ const orderLimiter = rateLimit({
   legacyHeaders: false,
   message: { error: "Too many order requests. Please wait before placing another order." }
 });
+const trackLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: "Too many tracking checks. Please wait a little and try again." }
+});
 
 const credentialsSchema = z.object({
   name: z.string().trim().min(2).max(80),
@@ -217,7 +227,11 @@ const orderSchema = z.object({
   deliveryPostalCode: z.string().regex(/^\d{6}$/).nullable().optional(),
   source: z.enum(["website", "walk-in", "phone", "whatsapp"]),
   paymentMethod: z.enum(["cash", "upi"]),
-  notes: z.string().trim().max(500).optional()
+  notes: z.string().trim().max(500).optional(),
+  eggPreference: z.enum(["eggless", "regular"]).optional(),
+  cakeMessage: z.string().trim().max(80).optional(),
+  occasion: z.string().trim().max(40).optional(),
+  addons: z.array(z.enum(["candles", "topper", "knife"])).max(3).optional().default([])
 });
 const businessSettingsSchema = z.object({
   pickupEnabled: z.boolean(),
@@ -243,7 +257,14 @@ const productUpdateSchema = z.object({
   category: z.string().trim().min(2).max(50),
   halfPrice: z.number().int().positive().max(1000000).nullable(),
   kiloPrice: z.number().int().positive().max(1000000).nullable(),
-  imageUrl: z.string().url().refine((value) => new URL(value).protocol === "https:", "Product image must use HTTPS."),
+  imageUrl: z.string().trim().min(2).max(500).refine((value) => {
+    if (value.startsWith("/") && !value.startsWith("//")) return true;
+    try {
+      return new URL(value).protocol === "https:";
+    } catch {
+      return false;
+    }
+  }, "Product image must use HTTPS or a site-relative path."),
   featured: z.boolean(),
   active: z.boolean()
 }).refine((product) => (product.halfPrice === null) === (product.kiloPrice === null), {
@@ -374,8 +395,16 @@ app.get("/api/operations", (_request, response) => {
   const settings = getBusinessSettings();
   response.json({
     ...settings,
+    addons: Object.values(ADDON_CATALOG),
     deliveryEnabled: settings.deliveryEnabled && settings.deliveryZones.length > 0
   });
+});
+app.get("/api/orders/track", trackLimiter, (request, response) => {
+  const order = trackOrder(request.query.orderId, request.query.phoneLast4);
+  if (!order) {
+    return response.status(404).json({ error: "No matching order found. Check your Order ID (e.g. CB-00001) and last 4 phone digits." });
+  }
+  response.json({ order });
 });
 app.get("/api/auth/status", (_request, response) => response.json({
   setupRequired: countOwners() === 0
@@ -558,6 +587,12 @@ app.patch("/api/admin/customers/:id", requireTeam, (request, response) => {
   response.json({ customer });
 });
 app.get("/api/admin/products", requireTeam, (_request, response) => response.json(listAllProducts()));
+app.post("/api/admin/products", requireOwner, (request, response) => {
+  const parsed = productUpdateSchema.safeParse(request.body);
+  if (!parsed.success) return response.status(400).json({ error: parsed.error.issues[0]?.message || "Check the product name, prices, image URL, and visibility settings." });
+  const product = createProduct(parsed.data);
+  response.status(201).json({ product });
+});
 app.patch("/api/admin/products/:id", requireOwner, (request, response) => {
   const parsed = productUpdateSchema.safeParse(request.body);
   if (!parsed.success) return response.status(400).json({ error: "Check the product name, prices, image URL, and visibility settings." });

@@ -13,6 +13,20 @@ export const whatsappEnquiryUrl = `https://wa.me/${phoneNumber.replace("+", "")}
 export const directionsUrl = "https://www.google.com/maps/dir/?api=1&destination=1369%2C+Nehru+Kunj%2C+Gail+Gaon%2C+Dibiyapur%2C+Uttar+Pradesh+206244";
 export const googleListingUrl = "https://www.google.com/search?q=Chanda+Bakery&kgmid=%2Fg%2F11w1q362b2";
 
+export const celebrationAddons = [
+  { id: "candles", label: "Sparkler & Party Candles", price: 40 },
+  { id: "topper", label: "Happy Birthday Cake Topper", price: 60 },
+  { id: "knife", label: "Cake Knife & Tissue Set", price: 25 }
+];
+
+export const fallbackOperations = {
+  pickupEnabled: true,
+  deliveryEnabled: false,
+  minimumLeadTimeHours: 0,
+  maximumOrdersPerDay: 0,
+  deliveryZones: []
+};
+
 export const statusNames = {
   new: "New", confirmed: "Confirmed", in_production: "In production",
   quality_check: "Quality check", ready: "Ready", completed: "Completed", cancelled: "Cancelled"

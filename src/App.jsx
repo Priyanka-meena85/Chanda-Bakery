@@ -9,8 +9,8 @@ import { createAssistantReply } from "./bakery-assistant.js";
 import { api } from "./api.js";
 import { seedProducts } from "../server/seed.js";
 import {
-  Brand, directionsUrl, googleListingUrl, minimumIndiaDateTime,
-  money, phoneNumber, whatsappEnquiryUrl
+  Brand, celebrationAddons, directionsUrl, fallbackOperations, googleListingUrl,
+  minimumIndiaDateTime, money, phoneNumber, statusNames, whatsappEnquiryUrl
 } from "./shared.jsx";
 
 const Admin = lazy(() => import("./Admin.jsx"));
@@ -29,10 +29,11 @@ function readSavedCart() {
   }
 }
 
-function Shop({ products, operations, syncError, syncing, onRetrySync, onOrderPlaced }) {
+function Shop({ products, operations, currentCustomer, syncError, syncing, onRetrySync, onOrderPlaced }) {
   const [category, setCategory] = useState("All cakes");
   const [search, setSearch] = useState("");
   const [cart, setCart] = useState(readSavedCart);
+  const [addons, setAddons] = useState([]);
   const [cartOpen, setCartOpen] = useState(false);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -47,15 +48,21 @@ function Shop({ products, operations, syncError, syncing, onRetrySync, onOrderPl
   const categories = useMemo(() => {
     const standard = ["Chocolate", "Classic", "Fruit", "Indian favourites", "Dry cakes"];
     const available = new Set(products.map((product) => product.category));
-    return ["All cakes", "Bakery favourites", ...standard, ...[...available].filter((item) => !standard.includes(item)).sort()];
+    return ["All cakes", "Bakery favourites", "Under ₹500", ...standard, ...[...available].filter((item) => !standard.includes(item)).sort()];
   }, [products]);
   const visibleProducts = useMemo(() => products.filter((product) => {
     const categoryMatches = category === "All cakes"
-      || (category === "Bakery favourites" ? product.featured : product.category === category);
+      || (category === "Bakery favourites" ? product.featured
+        : category === "Under ₹500" ? Boolean(product.halfPrice && product.halfPrice <= 500)
+          : product.category === category);
     return categoryMatches && product.name.toLowerCase().includes(search.trim().toLowerCase());
   }), [category, products, search]);
   const cartCount = cart.reduce((sum, item) => sum + item.quantity, 0);
   const cartTotal = cart.reduce((total, item) => total + item.price * item.quantity, 0);
+  const selectedAddons = celebrationAddons.filter((addon) => addons.includes(addon.id));
+  const addonsTotal = selectedAddons.reduce((sum, addon) => sum + addon.price, 0);
+  const grandTotal = cartTotal + addonsTotal;
+  const toggleAddon = (id) => setAddons((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]);
   const featuredProduct = products.find((product) => product.featured && product.halfPrice) || products.find((product) => product.halfPrice);
   const addToCart = (product, weight) => {
     const price = weight === "0.5kg" ? product.halfPrice : product.kiloPrice;
@@ -80,7 +87,7 @@ function Shop({ products, operations, syncError, syncing, onRetrySync, onOrderPl
       <header className="site-header">
         <Brand />
         <nav className="main-nav" aria-label="Main navigation">
-          <a className="nav-active" href="#home">Home</a><a href="#menu">Our cakes</a><a href="#how-to-order">How to order</a><a href="#story">Our story</a><a href="#faq">FAQs</a><a href="#visit">Find us</a>
+          <a className="nav-active" href="#home">Home</a><a href="#menu">Our cakes</a><a href="#how-to-order">How to order</a><a href="#track-order">Track order</a><a href="#story">Our story</a><a href="#faq">FAQs</a><a href="#visit">Find us</a>
         </nav>
         <div className="header-actions">
           <a className="text-link admin-link" href="/admin">Bakery team <ArrowUpRight size={14} /></a>
@@ -104,6 +111,7 @@ function Shop({ products, operations, syncError, syncing, onRetrySync, onOrderPl
           <a href="#home" onClick={() => setMobileMenuOpen(false)}>Home</a>
           <a href="#menu" onClick={() => setMobileMenuOpen(false)}>Our cakes</a>
           <a href="#how-to-order" onClick={() => setMobileMenuOpen(false)}>How to order</a>
+          <a href="#track-order" onClick={() => setMobileMenuOpen(false)}>Track order</a>
           <a href="#story" onClick={() => setMobileMenuOpen(false)}>Our story</a>
           <a href="#faq" onClick={() => setMobileMenuOpen(false)}>FAQs</a>
           <a href="#visit" onClick={() => setMobileMenuOpen(false)}>Find us</a>
@@ -204,8 +212,11 @@ function Shop({ products, operations, syncError, syncing, onRetrySync, onOrderPl
             {visibleProducts.map((product) => <ProductCard key={product.id} product={product} onAdd={addToCart} />)}
             {visibleProducts.length === 0 && <div className="empty-products"><Cookie size={25} /><p>No cakes found. Try another flavour.</p><button type="button" className="button button-outline" onClick={() => { setCategory("All cakes"); setSearch(""); }}>Show all cakes</button></div>}
           </div>
-          <div className="menu-footnote"><span><BadgeCheck size={16} /> Prices in INR · freshly prepared to order</span><a href={`tel:${phoneNumber}`}>Have a special request? Call us <ArrowRight size={14} /></a></div>
+          <div className="menu-footnote"><span><BadgeCheck size={16} /> Prices in INR · freshly prepared to order (eggless available on request)</span><a href={`tel:${phoneNumber}`}>Have a special request? Call us <ArrowRight size={14} /></a></div>
+          <CustomCakeBanner />
         </section>
+
+        <TrackOrderSection />
 
         <section className="story-section" id="story">
           <div className="story-art">
@@ -316,7 +327,7 @@ function Shop({ products, operations, syncError, syncing, onRetrySync, onOrderPl
       {notice && <div className="toast"><Check size={16} /> {notice}</div>}
       {cartCount > 0 && !cartOpen && !checkoutOpen && (
         <button type="button" className="mobile-bag-bar" onClick={() => setCartOpen(true)}>
-          <span><ShoppingBag size={17} /> {cartCount} cake{cartCount === 1 ? "" : "s"} · {money(cartTotal)}</span>
+          <span><ShoppingBag size={17} /> {cartCount} cake{cartCount === 1 ? "" : "s"} · {money(grandTotal)}</span>
           <strong>View bag <ArrowRight size={15} /></strong>
         </button>
       )}
@@ -330,9 +341,14 @@ function Shop({ products, operations, syncError, syncing, onRetrySync, onOrderPl
           <span>WhatsApp</span>
         </a>
       </div>
-      <BakeryAssistant products={products} onAdd={addToCart} onOpenMenu={() => document.querySelector("#menu")?.scrollIntoView({ behavior: "smooth" })} />
-      {cartOpen && <div className="drawer-backdrop" onMouseDown={(event) => event.target === event.currentTarget && setCartOpen(false)}><aside className="cart-drawer"><div className="drawer-heading"><div><span className="eyebrow">A LITTLE SOMETHING GOOD</span><h3>Your bag <span>({cartCount})</span></h3></div><button className="icon-button" onClick={() => setCartOpen(false)} aria-label="Close bag"><X size={20} /></button></div>{cart.length === 0 ? <div className="cart-empty"><ShoppingBag size={30} /><strong>Your bag is waiting for cake.</strong><button className="button button-primary" onClick={() => { setCartOpen(false); document.querySelector("#menu")?.scrollIntoView({ behavior: "smooth" }); }}>Explore the menu <ArrowRight size={15} /></button></div> : <><div className="cart-items">{cart.map((item) => <div className="cart-item" key={item.key}><div className="cart-item-art"><CakeSlice size={20} /></div><div className="cart-item-info"><strong>{item.name}</strong><small>{item.weight} · {money(item.price)} each</small><div className="quantity-control"><button onClick={() => changeQuantity(item.key, -1)} aria-label={`Remove one ${item.name}`}><Minus size={13} /></button><span>{item.quantity}</span><button onClick={() => changeQuantity(item.key, 1)} aria-label={`Add one ${item.name}`}><Plus size={13} /></button></div></div><b>{money(item.price * item.quantity)}</b></div>)}</div><div className="cart-summary"><div><span>Subtotal</span><strong>{money(cartTotal)}</strong></div><small>We'll confirm your pickup or delivery details with you.</small><button className="button button-primary button-full" onClick={() => { setCartOpen(false); setCheckoutOpen(true); }}>Continue to checkout <ArrowRight size={16} /></button></div></>}</aside></div>}
-      {checkoutOpen && <Checkout cart={cart} total={cartTotal} operations={operations} syncing={syncing} onRetrySync={onRetrySync} onClose={() => setCheckoutOpen(false)} onSuccess={(order) => { setCart([]); setCheckoutOpen(false); onOrderPlaced(order); }} />}
+      <BakeryAssistant
+        products={products}
+        onAdd={addToCart}
+        onOpenMenu={() => document.querySelector("#menu")?.scrollIntoView({ behavior: "smooth" })}
+        onOpenTrack={() => document.querySelector("#track-order")?.scrollIntoView({ behavior: "smooth" })}
+      />
+      {cartOpen && <div className="drawer-backdrop" onMouseDown={(event) => event.target === event.currentTarget && setCartOpen(false)}><aside className="cart-drawer"><div className="drawer-heading"><div><span className="eyebrow">A LITTLE SOMETHING GOOD</span><h3>Your bag <span>({cartCount})</span></h3></div><button className="icon-button" onClick={() => setCartOpen(false)} aria-label="Close bag"><X size={20} /></button></div>{cart.length === 0 ? <div className="cart-empty"><ShoppingBag size={30} /><strong>Your bag is waiting for cake.</strong><button className="button button-primary" onClick={() => { setCartOpen(false); document.querySelector("#menu")?.scrollIntoView({ behavior: "smooth" }); }}>Explore the menu <ArrowRight size={15} /></button></div> : <><div className="cart-items">{cart.map((item) => <div className="cart-item" key={item.key}><div className="cart-item-art"><CakeSlice size={20} /></div><div className="cart-item-info"><strong>{item.name}</strong><small>{item.weight} · {money(item.price)} each</small><div className="quantity-control"><button onClick={() => changeQuantity(item.key, -1)} aria-label={`Remove one ${item.name}`}><Minus size={13} /></button><span>{item.quantity}</span><button onClick={() => changeQuantity(item.key, 1)} aria-label={`Add one ${item.name}`}><Plus size={13} /></button></div></div><b>{money(item.price * item.quantity)}</b></div>)}</div><div className="cart-addons"><span className="cart-addons-title">Complete your celebration (optional)</span><div className="cart-addon-list">{celebrationAddons.map((addon) => { const active = addons.includes(addon.id); return <button type="button" key={addon.id} className={`cart-addon-chip ${active ? "active" : ""}`} onClick={() => toggleAddon(addon.id)}><span>{addon.label}</span><b>+{money(addon.price)}</b></button>; })}</div></div><div className="cart-summary"><div><span>Subtotal</span><strong>{money(grandTotal)}</strong></div><small>We'll confirm your pickup or delivery details with you.</small><button className="button button-primary button-full" onClick={() => { setCartOpen(false); setCheckoutOpen(true); }}>Continue to checkout <ArrowRight size={16} /></button></div></>}</aside></div>}
+      {checkoutOpen && <Checkout cart={cart} addons={addons} addonsTotal={addonsTotal} total={grandTotal} currentCustomer={currentCustomer} operations={operations} syncing={syncing} onRetrySync={onRetrySync} onClose={() => setCheckoutOpen(false)} onSuccess={(order) => { setCart([]); setAddons([]); setCheckoutOpen(false); onOrderPlaced(order); }} />}
     </>
   );
 }
@@ -340,12 +356,15 @@ function Shop({ products, operations, syncError, syncing, onRetrySync, onOrderPl
 function ProductCard({ product, onAdd }) {
   return <article className="product-card">
     <div className="product-image">
-      <img src={product.imageUrl} alt={product.name} width="400" height="296" loading="lazy" decoding="async" />
+      <img src={product.imageUrl} alt={`${product.name} celebration cake at Chanda Bakery Dibiyapur`} width="400" height="296" loading="lazy" decoding="async" />
       <span className="product-heart"><Heart size={16} /></span>
       {product.featured && <span className="product-tag">BAKERY FAVOURITE</span>}
     </div>
     <div className="product-info">
-      <span className="product-category">{product.category}</span>
+      <div className="product-meta-row">
+        <span className="product-category">{product.category}</span>
+        {product.halfPrice && <span className="product-diet-badge" title="Eggless preparation available on request">Eggless req.</span>}
+      </div>
       <h3>{product.name}</h3>
       {product.halfPrice ? <>
         <div className="product-prices">
@@ -354,8 +373,8 @@ function ProductCard({ product, onAdd }) {
           <span><small>1 kg</small><strong>{money(product.kiloPrice)}</strong></span>
         </div>
         <div className="product-buttons">
-          <button onClick={() => onAdd(product, "0.5kg")}>½ kg <Plus size={14} /></button>
-          <button onClick={() => onAdd(product, "1kg")}>1 kg <Plus size={14} /></button>
+          <button type="button" onClick={() => onAdd(product, "0.5kg")}>½ kg <Plus size={14} /></button>
+          <button type="button" onClick={() => onAdd(product, "1kg")}>1 kg <Plus size={14} /></button>
         </div>
       </> : (
         <a className="enquire-link" href={`https://wa.me/${phoneNumber.replace("+", "")}?text=${encodeURIComponent(`Hi Chanda Bakery, I'd like to enquire about ${product.name}.`)}`} target="_blank" rel="noreferrer">
@@ -366,7 +385,129 @@ function ProductCard({ product, onAdd }) {
   </article>;
 }
 
-function BakeryAssistant({ products, onAdd, onOpenMenu }) {
+function CustomCakeBanner() {
+  const [occasion, setOccasion] = useState("Birthday");
+  const [size, setSize] = useState("1.5 kg");
+  const [flavour, setFlavour] = useState("Chocolate Truffle");
+  const quoteUrl = `https://wa.me/${phoneNumber.replace("+", "")}?text=${encodeURIComponent(
+    `Hi Chanda Bakery! I want a custom ${size} ${flavour} cake for a ${occasion}. Can you share design ideas and a quote?`
+  )}`;
+  return (
+    <div className="custom-cake-banner">
+      <div className="custom-cake-copy">
+        <span className="eyebrow"><span className="eyebrow-line" /> CUSTOM &amp; PHOTO CAKES</span>
+        <h3>Planning a birthday theme, photo cake, or 2-tier celebration?</h3>
+        <p>Pick your occasion, size, and flavour — message our bakers directly for custom pricing in Dibiyapur.</p>
+      </div>
+      <div className="custom-cake-controls">
+        <label>
+          <span>Occasion</span>
+          <select value={occasion} onChange={(event) => setOccasion(event.target.value)}>
+            <option>Birthday</option>
+            <option>Anniversary</option>
+            <option>Kids Theme</option>
+            <option>Engagement / Wedding</option>
+          </select>
+        </label>
+        <label>
+          <span>Weight / Size</span>
+          <select value={size} onChange={(event) => setSize(event.target.value)}>
+            <option>1 kg</option>
+            <option>1.5 kg</option>
+            <option>2 kg</option>
+            <option>2-Tier Custom</option>
+          </select>
+        </label>
+        <label>
+          <span>Flavour</span>
+          <select value={flavour} onChange={(event) => setFlavour(event.target.value)}>
+            <option>Chocolate Truffle</option>
+            <option>Rasmalai</option>
+            <option>Red Velvet</option>
+            <option>Black Forest</option>
+            <option>Pineapple</option>
+          </select>
+        </label>
+        <a className="button button-primary" href={quoteUrl} target="_blank" rel="noreferrer">
+          <MessageCircle size={16} /> Get custom quote
+        </a>
+      </div>
+    </div>
+  );
+}
+
+function TrackOrderSection() {
+  const [orderId, setOrderId] = useState("");
+  const [phoneLast4, setPhoneLast4] = useState("");
+  const [result, setResult] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const steps = ["new", "confirmed", "in_production", "quality_check", "ready", "completed"];
+
+  const lookup = async (event) => {
+    event.preventDefault();
+    setLoading(true);
+    setError("");
+    setResult(null);
+    try {
+      const data = await api(`/api/orders/track?orderId=${encodeURIComponent(orderId.trim())}&phoneLast4=${encodeURIComponent(phoneLast4.trim())}`);
+      setResult(data.order);
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const activeIndex = result ? steps.indexOf(result.status) : -1;
+
+  return (
+    <section className="track-section section-wrap" id="track-order">
+      <div className="track-card">
+        <div className="track-copy">
+          <div className="eyebrow"><span className="eyebrow-line" /> ALREADY ORDERED?</div>
+          <h2>Track your <em>cake order.</em></h2>
+          <p>Enter your Order ID (like <strong>CB-00001</strong>) and the last 4 digits of your phone number to check live bakery progress.</p>
+        </div>
+        <form className="track-form" onSubmit={lookup}>
+          <label>
+            <span>Order ID</span>
+            <input required value={orderId} onChange={(event) => setOrderId(event.target.value.toUpperCase())} placeholder="CB-00001" maxLength="16" />
+          </label>
+          <label>
+            <span>Last 4 phone digits</span>
+            <input required inputMode="numeric" pattern="[0-9]{4}" maxLength="4" value={phoneLast4} onChange={(event) => setPhoneLast4(event.target.value.replace(/\D/g, "").slice(0, 4))} placeholder="3083" />
+          </label>
+          <button className="button button-primary" disabled={loading}>{loading ? "Checking…" : "Check status"}</button>
+        </form>
+        {error && <div className="form-error" role="alert">{error}</div>}
+        {result && (
+          <div className="track-result" role="status">
+            <div className="track-result-head">
+              <div>
+                <strong>{result.public_id}</strong>
+                <small>{result.items.map((item) => `${item.quantity} × ${item.product_name} (${item.weight})`).join(", ")}</small>
+              </div>
+              <span className={`status-pill status-${result.status}`}>{statusNames[result.status] || result.status}</span>
+            </div>
+            {result.status !== "cancelled" && (
+              <div className="track-steps" aria-label="Order progress steps">
+                {steps.map((step, index) => (
+                  <span key={step} className={`track-step ${index <= activeIndex ? "done" : ""}`}>
+                    <i>{index + 1}</i>
+                    <small>{statusNames[step]}</small>
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function BakeryAssistant({ products, onAdd, onOpenMenu, onOpenTrack }) {
   const [launcherVisible, setLauncherVisible] = useState(false);
   const [nudgeVisible, setNudgeVisible] = useState(false);
   const [nudgeDismissed, setNudgeDismissed] = useState(false);
@@ -419,6 +560,11 @@ function BakeryAssistant({ products, onAdd, onOpenMenu }) {
   const handleAction = (action) => {
     if (action.kind === "menu") {
       onOpenMenu();
+      return;
+    }
+    if (action.kind === "track") {
+      setOpen(false);
+      onOpenTrack?.();
       return;
     }
     if (action.kind === "add") {
@@ -482,13 +628,22 @@ function BakeryAssistant({ products, onAdd, onOpenMenu }) {
   </div>;
 }
 
-function Checkout({ cart, total, operations, syncing, onRetrySync, onClose, onSuccess }) {
-  const safeOperations = operations || { pickupEnabled: true, deliveryEnabled: false, minimumLeadTimeHours: 0, maximumOrdersPerDay: 0, deliveryZones: [] };
+function Checkout({ cart, addons = [], addonsTotal = 0, total, currentCustomer, operations, syncing, onRetrySync, onClose, onSuccess }) {
+  const safeOperations = operations || fallbackOperations;
   const initialFulfillment = safeOperations.pickupEnabled ? "pickup" : "delivery";
   const [form, setForm] = useState({
-    name: "", phone: "", email: "", fulfillment: initialFulfillment, address: "",
-    postalCode: safeOperations.deliveryZones[0]?.postalCode || "", requestedAt: "",
-    paymentMethod: "upi", notes: ""
+    name: currentCustomer?.name || "",
+    phone: "",
+    email: currentCustomer?.email || "",
+    fulfillment: initialFulfillment,
+    address: "",
+    postalCode: safeOperations.deliveryZones[0]?.postalCode || "",
+    requestedAt: "",
+    paymentMethod: "upi",
+    eggPreference: "eggless",
+    occasion: "Birthday",
+    cakeMessage: "",
+    notes: ""
   });
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -500,12 +655,26 @@ function Checkout({ cart, total, operations, syncing, onRetrySync, onClose, onSu
       postalCode: current.postalCode || operations.deliveryZones[0]?.postalCode || ""
     }));
   }, [operations]);
+  const set = (key, value) => setForm((current) => ({ ...current, [key]: value }));
+  const deliveryZone = safeOperations.deliveryZones.find((zone) => zone.postalCode === form.postalCode);
+  const deliveryAvailable = safeOperations.deliveryEnabled && safeOperations.deliveryZones.length > 0;
+  const orderTotal = total + (form.fulfillment === "delivery" ? deliveryZone?.fee || 0 : 0);
+  const minimumDateTime = minimumIndiaDateTime(safeOperations.minimumLeadTimeHours);
+  const canPlaceOrder = safeOperations.pickupEnabled || deliveryAvailable;
+  const whatsappOrderText = [
+    "Hi Chanda Bakery! I'd like to place an order:",
+    ...cart.map((item) => `• ${item.quantity}x ${item.name} (${item.weight}) — ${money(item.price * item.quantity)}`),
+    ...(addons.length ? [`Add-ons: ${addons.map((id) => celebrationAddons.find((a) => a.id === id)?.label).filter(Boolean).join(", ")}`] : []),
+    `Style: ${form.eggPreference === "eggless" ? "Eggless" : "Classic"}`,
+    form.occasion ? `Occasion: ${form.occasion}` : "",
+    form.cakeMessage ? `Message on cake: "${form.cakeMessage}"` : "",
+    `Fulfillment: ${form.fulfillment}${form.address ? ` (${form.address})` : ""}`,
+    `Total: ${money(orderTotal)}`,
+    form.name ? `Name: ${form.name}` : "",
+    form.phone ? `Phone: ${form.phone}` : ""
+  ].filter(Boolean).join("\n");
   const submit = async (event) => {
     event.preventDefault();
-    if (!operations) {
-      setError("Still checking live bakery pickup and delivery availability. Please try again in a moment.");
-      return;
-    }
     setError("");
     setSubmitting(true);
     try {
@@ -519,34 +688,35 @@ function Checkout({ cart, total, operations, syncing, onRetrySync, onClose, onSu
           deliveryPostalCode: form.fulfillment === "delivery" ? form.postalCode : null,
           source: "website",
           paymentMethod: form.paymentMethod,
+          eggPreference: form.eggPreference,
+          occasion: form.occasion,
+          cakeMessage: form.cakeMessage,
+          addons,
           notes: form.notes
         })
       });
-      onSuccess(order);
+      onSuccess({ ...order, items: cart, addons });
     } catch (requestError) {
       setError(requestError.message);
     } finally {
       setSubmitting(false);
     }
   };
-  const set = (key, value) => setForm((current) => ({ ...current, [key]: value }));
-  const deliveryZone = safeOperations.deliveryZones.find((zone) => zone.postalCode === form.postalCode);
-  const deliveryAvailable = safeOperations.deliveryEnabled && safeOperations.deliveryZones.length > 0;
-  const orderTotal = total + (form.fulfillment === "delivery" ? deliveryZone?.fee || 0 : 0);
-  const minimumDateTime = minimumIndiaDateTime(safeOperations.minimumLeadTimeHours);
-  const canPlaceOrder = Boolean(operations) && (safeOperations.pickupEnabled || deliveryAvailable);
   return <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><form className="checkout-modal" onSubmit={submit}>
     <div className="modal-heading"><div><span className="eyebrow">LET'S MAKE IT OFFICIAL</span><h3>One sweet order.</h3></div><button type="button" className="icon-button" onClick={onClose} aria-label="Close checkout"><X size={20} /></button></div>
-    <div className="checkout-order-summary"><span>{cart.reduce((sum, item) => sum + item.quantity, 0)} cake{cart.length === 1 && cart[0].quantity === 1 ? "" : "s"}{form.fulfillment === "delivery" && deliveryZone ? ` · delivery ${money(deliveryZone.fee)}` : ""}</span><strong>{money(orderTotal)}</strong></div>
+    <div className="checkout-order-summary"><span>{cart.reduce((sum, item) => sum + item.quantity, 0)} cake{cart.length === 1 && cart[0].quantity === 1 ? "" : "s"}{addonsTotal ? ` + celebration add-ons` : ""}{form.fulfillment === "delivery" && deliveryZone ? ` · delivery ${money(deliveryZone.fee)}` : ""}</span><strong>{money(orderTotal)}</strong></div>
     {!operations && (
       <div className="checkout-sync-banner" role="status">
-        <span>{syncing ? "Checking live pickup & delivery availability…" : "Live bakery availability hasn't synced yet."}</span>
+        <span>{syncing ? "Syncing live delivery & timing rules…" : "Live delivery settings couldn't load — pickup is ready below, or send directly on WhatsApp."}</span>
         {!syncing && <button type="button" className="text-action" onClick={onRetrySync}><RefreshCw size={14} /> Retry</button>}
       </div>
     )}
     <div className="form-grid">
       <label>Your name<input required minLength="2" maxLength="100" value={form.name} onChange={(event) => set("name", event.target.value)} placeholder="The name we should know" /></label>
       <label>Phone number<input required minLength="7" maxLength="25" value={form.phone} onChange={(event) => set("phone", event.target.value)} placeholder="+91" /></label>
+      <label>Cake style<select value={form.eggPreference} onChange={(event) => set("eggPreference", event.target.value)}><option value="eggless">100% Eggless</option><option value="regular">Classic (With Egg)</option></select></label>
+      <label>Occasion<select value={form.occasion} onChange={(event) => set("occasion", event.target.value)}><option value="Birthday">Birthday</option><option value="Anniversary">Anniversary</option><option value="Kids Celebration">Kids Celebration</option><option value="Thank You / Gift">Thank You / Gift</option><option value="Other">Other</option></select></label>
+      <label className="form-span">Message on the cake <span>(optional)</span><input maxLength="80" value={form.cakeMessage} onChange={(event) => set("cakeMessage", event.target.value)} placeholder="e.g. Happy Birthday Aarav" /></label>
       <label className="form-span">Email <span>(optional)</span><input type="email" value={form.email} onChange={(event) => set("email", event.target.value)} placeholder="you@example.com" /></label>
       <label>How would you like it?<select value={form.fulfillment} onChange={(event) => set("fulfillment", event.target.value)}>{safeOperations.pickupEnabled && <option value="pickup">I'll pick it up</option>}{deliveryAvailable && <option value="delivery">I'd like delivery</option>}</select></label>
       <label>Pay at the bakery<select value={form.paymentMethod} onChange={(event) => set("paymentMethod", event.target.value)}><option value="upi">UPI</option><option value="cash">Cash</option></select></label>
@@ -557,22 +727,59 @@ function Checkout({ cart, total, operations, syncing, onRetrySync, onClose, onSu
       </>}
       {(safeOperations.minimumLeadTimeHours > 0 || safeOperations.maximumOrdersPerDay > 0) && <label className="form-span">Requested pickup or delivery time<input type="datetime-local" required min={minimumDateTime} value={form.requestedAt} onChange={(event) => set("requestedAt", event.target.value)} /><small>Choose a time at least {safeOperations.minimumLeadTimeHours} hours ahead. We’ll confirm it with you.</small></label>}
       {safeOperations.minimumLeadTimeHours === 0 && safeOperations.maximumOrdersPerDay === 0 && <label className="form-span">Requested pickup or delivery time <span>(optional)</span><input type="datetime-local" min={minimumDateTime} value={form.requestedAt} onChange={(event) => set("requestedAt", event.target.value)} /></label>}
-      <label className="form-span">A note for our bakers <span>(optional)</span><textarea rows="2" maxLength="500" value={form.notes} onChange={(event) => set("notes", event.target.value)} placeholder="A message on the cake, a special request..." /></label>
+      <label className="form-span">Extra note for our bakers <span>(optional)</span><textarea rows="2" maxLength="500" value={form.notes} onChange={(event) => set("notes", event.target.value)} placeholder="Flavour colour theme, less sugar, timing preference..." /></label>
     </div>
     {operations && !canPlaceOrder && <div className="form-error" role="status">Online ordering is temporarily unavailable. Please call or WhatsApp the bakery.</div>}
-    {error && <div className="form-error" role="alert">{error}</div>}
+    {error && <div className="form-error" role="alert">
+      <p style={{ margin: "0 0 8px" }}>{error}</p>
+      <a className="button button-outline" href={`https://wa.me/${phoneNumber.replace("+", "")}?text=${encodeURIComponent(whatsappOrderText)}`} target="_blank" rel="noreferrer">
+        <MessageCircle size={15} /> Send this order via WhatsApp instead
+      </a>
+    </div>}
     <p className="checkout-note"><Clock3 size={15} /> We’ll call to confirm your order and collection time. Payment is arranged directly with the bakery.</p>
-    <button disabled={submitting || !canPlaceOrder || (form.fulfillment === "delivery" && (!deliveryZone || total < deliveryZone.minimumOrder))} className="button button-primary button-full">{submitting ? "Placing your order…" : !operations ? "Checking availability…" : <>Place your order · {money(orderTotal)} <ArrowRight size={16} /></>}</button>
+    <button disabled={submitting || !canPlaceOrder || (form.fulfillment === "delivery" && (!deliveryZone || total < deliveryZone.minimumOrder))} className="button button-primary button-full">{submitting ? "Placing your order…" : <>Place your order · {money(orderTotal)} <ArrowRight size={16} /></>}</button>
   </form></div>;
 }
 
 function OrderConfirmation({ order, onClose }) {
-  return <div className="modal-backdrop"><div className="confirmation-modal"><div className="confirmation-mark"><Check size={28} /></div><span className="eyebrow">MADE IT TO OUR BAKERS</span><h2>That's a <em>sweet</em> choice.</h2><p>Your order <strong>{order.public_id}</strong> is in. We'll give you a call shortly to confirm the details.</p><div className="confirmation-total"><span>Order total</span><strong>{money(order.total)}</strong></div><a className="button button-primary button-full" href={`https://wa.me/${phoneNumber.replace("+", "")}?text=${encodeURIComponent(`Hi Chanda Bakery! I just placed order ${order.public_id}.`)}`} target="_blank" rel="noreferrer">Message us on WhatsApp <ArrowRight size={16} /></a><button className="confirmation-close" onClick={onClose}>Back to the bakery</button></div></div>;
+  const [copied, setCopied] = useState(false);
+  const copyId = async () => {
+    try {
+      await navigator.clipboard.writeText(order.public_id);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {}
+  };
+  const summaryLines = [
+    `Hi Chanda Bakery! I just placed order ${order.public_id}.`,
+    ...(order.items?.length ? order.items.map((item) => `• ${item.quantity}x ${item.name || item.product_name} (${item.weight})`) : []),
+    `Total: ${money(order.total)}`
+  ].join("\n");
+  return <div className="modal-backdrop"><div className="confirmation-modal">
+    <div className="confirmation-mark"><Check size={28} /></div>
+    <span className="eyebrow">MADE IT TO OUR BAKERS</span>
+    <h2>That's a <em>sweet</em> choice.</h2>
+    <p>Your order <strong>{order.public_id}</strong> is in. We'll call you shortly to confirm your pickup or delivery time.</p>
+    <div className="confirmation-total">
+      <span>Order total ({order.fulfillment || "pickup"})</span>
+      <strong>{money(order.total)}</strong>
+    </div>
+    <div className="confirmation-actions">
+      <a className="button button-primary button-full" href={`https://wa.me/${phoneNumber.replace("+", "")}?text=${encodeURIComponent(summaryLines)}`} target="_blank" rel="noreferrer">
+        <MessageCircle size={16} /> Send order details on WhatsApp
+      </a>
+      <button type="button" className="button button-outline button-full" onClick={copyId}>
+        {copied ? "Copied Order ID!" : `Copy Order ID (${order.public_id})`}
+      </button>
+    </div>
+    <button className="confirmation-close" onClick={() => { onClose(); document.querySelector("#track-order")?.scrollIntoView({ behavior: "smooth" }); }}>Track order status</button>
+  </div></div>;
 }
 
 function App() {
   const [products, setProducts] = useState(initialMenuProducts);
   const [operations, setOperations] = useState(null);
+  const [currentCustomer, setCurrentCustomer] = useState(null);
   const [syncing, setSyncing] = useState(true);
   const [syncError, setSyncError] = useState("");
   const [confirmation, setConfirmation] = useState(null);
@@ -607,7 +814,12 @@ function App() {
     localStorage.removeItem("chanda-owner-token");
     localStorage.removeItem("chanda-customer");
     syncCatalog();
-  }, [syncCatalog]);
+    if (!admin && !account) {
+      api("/api/auth/me").then(({ user }) => {
+        if (user?.role === "customer") setCurrentCustomer(user);
+      }).catch(() => {});
+    }
+  }, [syncCatalog, admin, account]);
 
   if (admin) {
     return (
@@ -627,6 +839,7 @@ function App() {
     <Shop
       products={products}
       operations={operations}
+      currentCustomer={currentCustomer}
       syncError={syncError}
       syncing={syncing}
       onRetrySync={syncCatalog}

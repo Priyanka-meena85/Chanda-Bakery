@@ -25,3 +25,16 @@ test("assistant gives the verified full bakery address and directions", () => {
   assert.match(reply.text, /Dibiyapur, Uttar Pradesh 206244/);
   assert.match(reply.actions[0].href, /maps\/dir/);
 });
+
+test("assistant recommends budget cakes under 500 and points to live order tracking", () => {
+  const withBudget = [
+    ...products,
+    { id: "cake-3", name: "Pineapple", halfPrice: 350, kiloPrice: 700, featured: false }
+  ];
+  const budgetReply = createAssistantReply("Any cakes under 500?", withBudget);
+  assert.match(budgetReply.text, /Pineapple.*₹350/);
+  assert.equal(budgetReply.actions[0].productId, "cake-3");
+
+  const trackReply = createAssistantReply("How do I track my order?", withBudget);
+  assert.equal(trackReply.actions[0].kind, "track");
+});

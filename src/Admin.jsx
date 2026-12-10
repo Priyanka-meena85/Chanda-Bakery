@@ -525,7 +525,7 @@ function OrdersView({ orders, statusFilter, setStatusFilter, onAdvance, loading,
 function OrderTable({ orders, loading, onAdvance, compact = false }) {
   if (loading && orders.length === 0) return <div className="table-state"><span className="loader" />Loading orders...</div>;
   if (!orders.length) return <div className="table-state"><span className="table-empty-icon"><PackageCheck size={22} /></span><strong>No orders just yet</strong><span>Once a customer places an order, you'll find it here.</span></div>;
-  return <table className="orders-table"><thead><tr><th>ORDER</th><th>YOUR CUSTOMER</th><th>FROM</th><th>CAKE & SIZE</th><th>TOTAL</th><th>STATUS</th>{!compact && <th>NEXT STEP</th>}</tr></thead><tbody>{orders.map((order) => <tr key={order.id}><td><strong className="order-id">{order.public_id}</strong><small>{new Date(order.created_at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</small></td><td><strong>{order.customer_name}</strong><small>{order.phone}</small></td><td><span className={`source-pill source-${order.source}`}>{order.source}</span></td><td><strong>{order.items?.[0]?.product_name || "—"}{order.items?.length > 1 ? ` + ${order.items.length - 1} more` : ""}</strong><small>{order.items?.[0]?.quantity} × {order.items?.[0]?.weight}</small></td><td><strong>{money(order.total)}</strong><small>{order.payment_method.toUpperCase()} · pay at bakery</small></td><td><span className={`status-pill status-${order.status}`}>{statusNames[order.status]}</span></td>{!compact && <td>{nextStatus[order.status] ? <button className="next-step" onClick={() => onAdvance(order, nextStatus[order.status])}>Move to {statusNames[nextStatus[order.status]]} <ChevronRight size={14} /></button> : <span className="no-next-step">{order.status === "completed" ? "All done" : "—"}</span>}</td>}</tr>)}</tbody></table>;
+  return <table className="orders-table"><thead><tr><th>ORDER</th><th>YOUR CUSTOMER</th><th>FROM</th><th>CAKE & SIZE</th><th>TOTAL</th><th>STATUS</th>{!compact && <th>NEXT STEP</th>}</tr></thead><tbody>{orders.map((order) => <tr key={order.id}><td><strong className="order-id">{order.public_id}</strong><small>{new Date(order.created_at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</small></td><td><strong>{order.customer_name}</strong><small>{order.phone}</small></td><td><span className={`source-pill source-${order.source}`}>{order.source}</span></td><td><strong>{order.items?.[0]?.product_name || "—"}{order.items?.length > 1 ? ` + ${order.items.length - 1} more` : ""}</strong><small>{order.items?.[0]?.quantity} × {order.items?.[0]?.weight}{order.notes ? ` · ${order.notes}` : ""}</small></td><td><strong>{money(order.total)}</strong><small>{order.payment_method.toUpperCase()} · pay at bakery</small></td><td><span className={`status-pill status-${order.status}`}>{statusNames[order.status]}</span></td>{!compact && <td>{nextStatus[order.status] ? <button className="next-step" onClick={() => onAdvance(order, nextStatus[order.status])}>Move to {statusNames[nextStatus[order.status]]} <ChevronRight size={14} /></button> : <span className="no-next-step">{order.status === "completed" ? "All done" : "—"}</span>}</td>}</tr>)}</tbody></table>;
 }
 
 function PosView({ products, onCreated }) {
@@ -570,6 +570,16 @@ function MenuView({ products, onProductsUpdated, isOwner }) {
   const [items, setItems] = useState(products);
   useEffect(() => { setItems(products); }, [products]);
   const [editingId, setEditingId] = useState(null);
+  const [creating, setCreating] = useState(false);
+  const [newCake, setNewCake] = useState({
+    name: "",
+    category: "Chocolate",
+    halfPrice: "",
+    kiloPrice: "",
+    imageUrl: "https://images.unsplash.com/photo-1578985545062-69928b1d9587?auto=format&fit=crop&fm=webp&w=600&q=75",
+    featured: false,
+    active: true
+  });
   const [draft, setDraft] = useState(null);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -577,6 +587,27 @@ function MenuView({ products, onProductsUpdated, isOwner }) {
     setEditingId(product.id);
     setDraft({ ...product });
     setError("");
+  };
+  const createNew = async (event) => {
+    event.preventDefault();
+    setError("");
+    setSaving(true);
+    try {
+      const payload = {
+        ...newCake,
+        halfPrice: newCake.halfPrice ? Number(newCake.halfPrice) : null,
+        kiloPrice: newCake.kiloPrice ? Number(newCake.kiloPrice) : null
+      };
+      const { product } = await api("/api/admin/products", { method: "POST", body: JSON.stringify(payload) });
+      setItems((current) => [...current, product]);
+      onProductsUpdated((current) => [...current, product]);
+      setCreating(false);
+      setNewCake({ name: "", category: "Chocolate", halfPrice: "", kiloPrice: "", imageUrl: newCake.imageUrl, featured: false, active: true });
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setSaving(false);
+    }
   };
   const save = async (event) => {
     event.preventDefault();
@@ -595,8 +626,32 @@ function MenuView({ products, onProductsUpdated, isOwner }) {
     }
   };
   return <>
-    <div className="admin-page-heading"><div><span className="eyebrow">A LITTLE SOMETHING FOR EVERYONE</span><h1>Menu & prices</h1><p>Edit prices, update menu details, or temporarily hide an item.</p></div><span className="menu-count">{products.length} MENU ITEMS</span></div>
+    <div className="admin-page-heading">
+      <div><span className="eyebrow">A LITTLE SOMETHING FOR EVERYONE</span><h1>Menu &amp; prices</h1><p>Add new cakes, edit prices, or temporarily hide an item.</p></div>
+      <div className="admin-heading-actions">
+        <span className="menu-count">{items.length} MENU ITEMS</span>
+        {isOwner && !creating && <button type="button" className="button button-primary" onClick={() => setCreating(true)}><Plus size={15} /> Add new cake</button>}
+      </div>
+    </div>
     {error && <div className="admin-error" role="alert">{error}<button onClick={() => setError("")}><X size={15} /></button></div>}
+    {creating && isOwner && (
+      <form className="menu-edit-row menu-create-row" onSubmit={createNew}>
+        <img src={newCake.imageUrl} alt="" loading="lazy" decoding="async" width="50" height="50" />
+        <div className="menu-edit-fields">
+          <label>Cake name<input required minLength="2" maxLength="100" value={newCake.name} onChange={(event) => setNewCake({ ...newCake, name: event.target.value })} placeholder="e.g. Choco Chip Truffle" /></label>
+          <label>Category<input required minLength="2" maxLength="50" value={newCake.category} onChange={(event) => setNewCake({ ...newCake, category: event.target.value })} /></label>
+          <label>½ kg price<input type="number" min="1" value={newCake.halfPrice} onChange={(event) => setNewCake({ ...newCake, halfPrice: event.target.value })} placeholder="Blank = enquiry only" /></label>
+          <label>1 kg price<input type="number" min="1" value={newCake.kiloPrice} onChange={(event) => setNewCake({ ...newCake, kiloPrice: event.target.value })} placeholder="Blank = enquiry only" /></label>
+          <label className="menu-image-url">Image URL (HTTPS or /path)<input required value={newCake.imageUrl} onChange={(event) => setNewCake({ ...newCake, imageUrl: event.target.value })} /></label>
+          <label className="menu-checkbox"><input type="checkbox" checked={newCake.featured} onChange={(event) => setNewCake({ ...newCake, featured: event.target.checked })} /> Bakery favourite</label>
+          <label className="menu-checkbox"><input type="checkbox" checked={newCake.active} onChange={(event) => setNewCake({ ...newCake, active: event.target.checked })} /> Visible in menu</label>
+        </div>
+        <div className="menu-edit-actions">
+          <button className="button button-primary" disabled={saving}><Plus size={14} />{saving ? "Adding…" : "Add cake"}</button>
+          <button type="button" className="button button-outline" onClick={() => setCreating(false)}>Cancel</button>
+        </div>
+      </form>
+    )}
     <div className="menu-admin-list">{items.map((product) => editingId === product.id && draft ? <form className="menu-edit-row" key={product.id} onSubmit={save}>
       <img src={draft.imageUrl} alt="" loading="lazy" decoding="async" width="50" height="50" />
       <div className="menu-edit-fields">
@@ -604,7 +659,7 @@ function MenuView({ products, onProductsUpdated, isOwner }) {
         <label>Category<input required minLength="2" maxLength="50" value={draft.category} onChange={(event) => setDraft({ ...draft, category: event.target.value })} /></label>
         <label>½ kg price<input type="number" min="1" value={draft.halfPrice ?? ""} onChange={(event) => setDraft({ ...draft, halfPrice: event.target.value ? Number(event.target.value) : null })} placeholder="Blank = enquiry only" /></label>
         <label>1 kg price<input type="number" min="1" value={draft.kiloPrice ?? ""} onChange={(event) => setDraft({ ...draft, kiloPrice: event.target.value ? Number(event.target.value) : null })} placeholder="Blank = enquiry only" /></label>
-        <label className="menu-image-url">Image URL (HTTPS)<input type="url" required value={draft.imageUrl} onChange={(event) => setDraft({ ...draft, imageUrl: event.target.value })} /></label>
+        <label className="menu-image-url">Image URL (HTTPS or /path)<input required value={draft.imageUrl} onChange={(event) => setDraft({ ...draft, imageUrl: event.target.value })} /></label>
         <label className="menu-checkbox"><input type="checkbox" checked={draft.featured} onChange={(event) => setDraft({ ...draft, featured: event.target.checked })} /> Bakery favourite</label>
         <label className="menu-checkbox"><input type="checkbox" checked={draft.active} onChange={(event) => setDraft({ ...draft, active: event.target.checked })} /> Visible in menu</label>
       </div>
@@ -614,6 +669,6 @@ function MenuView({ products, onProductsUpdated, isOwner }) {
       {product.halfPrice ? <><span><small>½ kg</small><strong>{money(product.halfPrice)}</strong></span><span><small>1 kg</small><strong>{money(product.kiloPrice)}</strong></span></> : <span className="enquire-admin">Price on enquiry</span>}
       {isOwner && <button className="button button-outline menu-edit-button" onClick={() => beginEdit(product)}><Pencil size={13} /> Edit</button>}
     </div>)}</div>
-    <p className="menu-admin-note"><BadgeCheck size={16} /> Prices shown began with the supplied menu. Dry cake prices remain enquiry-only until you set both sizes.</p>
+    <p className="menu-admin-note"><BadgeCheck size={16} /> Prices update for both customer menu and counter sales. Dry cake prices remain enquiry-only until you set both sizes.</p>
   </>;
 }

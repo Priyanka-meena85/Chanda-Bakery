@@ -191,6 +191,43 @@ test("legacy databases migrate order columns and backfill CRM customers", async 
   process.env.DATABASE_PATH = freshDatabasePath;
 });
 
+test("createProduct, celebration add-ons, and trackOrder work end to end", () => {
+  const fresh = database;
+  const createdProduct = fresh.createProduct({
+    name: "Belgian Crunch",
+    category: "Chocolate",
+    halfPrice: 850,
+    kiloPrice: 1700,
+    imageUrl: "/chanda-logo.webp",
+    featured: true,
+    active: true
+  });
+  assert.match(createdProduct.id, /^cake-\d+$/);
+  assert.equal(createdProduct.name, "Belgian Crunch");
+
+  const addonOrder = fresh.createOrder({
+    customer: { name: "Celebration Buyer", phone: "+91 99112 23344" },
+    items: [{ productId: createdProduct.id, weight: "0.5kg", quantity: 1 }],
+    fulfillment: "pickup",
+    source: "website",
+    paymentMethod: "upi",
+    eggPreference: "eggless",
+    occasion: "Birthday",
+    cakeMessage: "Happy Birthday Riya",
+    addons: ["candles", "topper"]
+  });
+  assert.equal(addonOrder.total, 850 + 40 + 60);
+  assert.match(addonOrder.notes, /Eggless/);
+  assert.match(addonOrder.notes, /Happy Birthday Riya/);
+
+  const tracked = fresh.trackOrder(addonOrder.public_id, "3344");
+  assert.equal(tracked.public_id, addonOrder.public_id);
+  assert.equal(tracked.status, "new");
+  assert.equal(tracked.items[0].product_name, "Belgian Crunch");
+  assert.equal("email" in tracked, false);
+  assert.equal(fresh.trackOrder(addonOrder.public_id, "0000"), null);
+});
+
 test.after(() => {
   fs.rmSync(temporaryDirectory, { recursive: true, force: true });
 });
