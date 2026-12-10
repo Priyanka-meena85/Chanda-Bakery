@@ -29,7 +29,17 @@ export default defineConfig(({ mode }) => {
         }
       }
     ],
-    build: { sourcemap: false },
+    build: {
+      sourcemap: false,
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (id.includes("node_modules/react") || id.includes("node_modules/react-dom")) return "react-vendor";
+            if (id.includes("node_modules/lucide-react")) return "icons-vendor";
+          }
+        }
+      }
+    },
     server: {
       proxy: {
         "/api": "http://localhost:4000"

@@ -101,3 +101,31 @@ test("Vercel API proxy fails closed when backend configuration is missing", asyn
     else process.env.BAKERY_PROXY_TOKEN = previousToken;
   }
 });
+
+test("Vercel API proxy returns 504 JSON when upstream times out", async () => {
+  const previousBackend = process.env.BAKERY_API_URL;
+  const previousToken = process.env.BAKERY_PROXY_TOKEN;
+  const previousFetch = globalThis.fetch;
+  process.env.BAKERY_API_URL = "https://chanda-api.onrender.com";
+  process.env.BAKERY_PROXY_TOKEN = "private-proxy-secret";
+  globalThis.fetch = async () => {
+    const error = new Error("The operation timed out");
+    error.name = "TimeoutError";
+    throw error;
+  };
+
+  try {
+    const response = await proxy.fetch(new Request("https://chanda-bakery.vercel.app/api/products"));
+    assert.equal(response.status, 504);
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    assert.deepEqual(await response.json(), {
+      error: "The bakery server is taking too long to respond. Please try again in a moment."
+    });
+  } finally {
+    globalThis.fetch = previousFetch;
+    if (previousBackend === undefined) delete process.env.BAKERY_API_URL;
+    else process.env.BAKERY_API_URL = previousBackend;
+    if (previousToken === undefined) delete process.env.BAKERY_PROXY_TOKEN;
+    else process.env.BAKERY_PROXY_TOKEN = previousToken;
+  }
+});

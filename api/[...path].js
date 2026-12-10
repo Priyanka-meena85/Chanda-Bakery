@@ -1,5 +1,14 @@
 const maxRequestBodyBytes = 1024 * 1024;
+const upstreamTimeoutMs = 9000;
 const allowedMethods = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]);
+
+function createUpstreamSignal(requestSignal) {
+  const timeoutSignal = AbortSignal.timeout(upstreamTimeoutMs);
+  if (requestSignal && typeof AbortSignal.any === "function") {
+    return AbortSignal.any([requestSignal, timeoutSignal]);
+  }
+  return timeoutSignal;
+}
 
 function proxyError(status, error) {
   return Response.json({ error }, {
@@ -59,7 +68,7 @@ export default {
         headers,
         body,
         redirect: "manual",
-        signal: request.signal
+        signal: createUpstreamSignal(request.signal)
       });
       const responseHeaders = new Headers(upstreamResponse.headers);
       responseHeaders.delete("content-encoding");
@@ -73,6 +82,9 @@ export default {
       });
     } catch (error) {
       console.error("Bakery API upstream request failed:", error?.code || error?.name || "UnknownError");
+      if (error?.name === "TimeoutError" || error?.name === "AbortError") {
+        return proxyError(504, "The bakery server is taking too long to respond. Please try again in a moment.");
+      }
       return proxyError(502, "The bakery service is temporarily unavailable.");
     }
   }
