@@ -1,14 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft, ArrowRight, ArrowUpRight, BadgeCheck, CakeSlice, Check,
-  ChevronDown, ChevronRight, Clock3, Cookie, CreditCard, DoorOpen, Filter,
-  Heart, MapPin, MessageCircle, Minus, PackageCheck, Phone, Plus, Search,
-  Send, ShieldCheck, ShoppingBag, Sparkles, Store, UserRound, Users, X
+  BarChart3, ChevronDown, ChevronRight, Clock3, Cookie, CreditCard,
+  DoorOpen, Filter, Heart, MapPin, MessageCircle, Minus, PackageCheck, Phone,
+  Pencil, Plus, Save, Search, Send, Settings2, ShieldCheck, ShoppingBag, Sparkles,
+  Store, UserRound, Users, X
 } from "lucide-react";
 import { createAssistantReply } from "./bakery-assistant.js";
 import { api } from "./api.js";
 
 const money = (amount) => `₹${Number(amount || 0).toLocaleString("en-IN")}`;
+const minimumIndiaDateTime = (hoursAhead = 0) => new Intl.DateTimeFormat("sv-SE", {
+  timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit",
+  hour: "2-digit", minute: "2-digit", hourCycle: "h23"
+}).format(new Date(Date.now() + hoursAhead * 60 * 60 * 1000)).replace(" ", "T");
 const phoneNumber = "+918193083083";
 const directionsUrl = "https://www.google.com/maps/dir/?api=1&destination=1369%2C+Nehru+Kunj%2C+Gail+Gaon%2C+Dibiyapur%2C+Uttar+Pradesh+206244";
 const googleListingUrl = "https://www.google.com/search?q=Chanda+Bakery&kgmid=%2Fg%2F11w1q362b2";
@@ -30,7 +35,7 @@ function Brand({ compact = false }) {
   );
 }
 
-function Shop({ products, onOrderPlaced }) {
+function Shop({ products, operations, onOrderPlaced }) {
   const [category, setCategory] = useState("All cakes");
   const [search, setSearch] = useState("");
   const [cart, setCart] = useState([]);
@@ -38,7 +43,11 @@ function Shop({ products, onOrderPlaced }) {
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [notice, setNotice] = useState("");
-  const categories = ["All cakes", "Chocolate", "Classic", "Fruit", "Indian favourites", "Dry cakes"];
+  const categories = useMemo(() => {
+    const standard = ["Chocolate", "Classic", "Fruit", "Indian favourites", "Dry cakes"];
+    const available = new Set(products.map((product) => product.category));
+    return ["All cakes", ...standard, ...[...available].filter((item) => !standard.includes(item)).sort()];
+  }, [products]);
   const visibleProducts = useMemo(() => products.filter((product) => {
     const categoryMatches = category === "All cakes" || product.category === category;
     return categoryMatches && product.name.toLowerCase().includes(search.toLowerCase());
@@ -162,13 +171,15 @@ function Shop({ products, onOrderPlaced }) {
         <section className="faq-section" id="faq">
           <div className="faq-layout section-wrap">
             <div className="faq-intro">
-              <div className="eyebrow"><span className="eyebrow-line" /> GOOD TO KNOW</div>
-              <h2>A few helpful<br /><em>little answers.</em></h2>
-              <p>Here are a few things people often ask. If you need a hand with something else, we're just a message away.</p>
-              <a className="button button-outline" href={`https://wa.me/${phoneNumber.replace("+", "")}`} target="_blank" rel="noreferrer">Ask us on WhatsApp <ArrowUpRight size={15} /></a>
+              <div className="faq-title">
+                <div className="eyebrow"><span className="eyebrow-line" /> HERE TO HELP</div>
+                <h2>A few things to know, <em>before you order.</em></h2>
+                <p>Quick answers for a smooth celebration. Need something more personal? Our bakery team is happy to help.</p>
+              </div>
+              <a className="button button-outline" href={`https://wa.me/${phoneNumber.replace("+", "")}`} target="_blank" rel="noreferrer">Ask our bakery team <ArrowUpRight size={15} /></a>
             </div>
             <div className="faq-list">
-              <details className="faq-item" open>
+              <details className="faq-item">
                 <summary>How do I place an order?<ChevronDown size={17} /></summary>
                 <p>Choose a cake and size from the menu, add it to your bag, and check out. Our team will call to confirm your order details and timing.</p>
               </details>
@@ -182,7 +193,7 @@ function Shop({ products, onOrderPlaced }) {
               </details>
               <details className="faq-item">
                 <summary>Do you offer pickup and delivery?<ChevronDown size={17} /></summary>
-                <p>Checkout offers both options. We confirm delivery availability and timing directly, so message us before ordering if you have a specific time in mind.</p>
+                <p>Checkout shows the pickup and delivery options the bakery has currently enabled. Delivery is only available to configured postcodes, and our team will confirm your requested timing directly.</p>
               </details>
               <details className="faq-item">
                 <summary>How does payment work?<ChevronDown size={17} /></summary>
@@ -249,7 +260,7 @@ function Shop({ products, onOrderPlaced }) {
       {notice && <div className="toast"><Check size={16} /> {notice}</div>}
       <BakeryAssistant products={products} onAdd={addToCart} onOpenMenu={() => document.querySelector("#menu")?.scrollIntoView({ behavior: "smooth" })} />
       {cartOpen && <div className="drawer-backdrop" onMouseDown={(event) => event.target === event.currentTarget && setCartOpen(false)}><aside className="cart-drawer"><div className="drawer-heading"><div><span className="eyebrow">A LITTLE SOMETHING GOOD</span><h3>Your bag <span>({cart.reduce((sum, item) => sum + item.quantity, 0)})</span></h3></div><button className="icon-button" onClick={() => setCartOpen(false)} aria-label="Close bag"><X size={20} /></button></div>{cart.length === 0 ? <div className="cart-empty"><ShoppingBag size={30} /><strong>Your bag is waiting for cake.</strong><button className="button button-primary" onClick={() => { setCartOpen(false); document.querySelector("#menu")?.scrollIntoView({ behavior: "smooth" }); }}>Explore the menu <ArrowRight size={15} /></button></div> : <><div className="cart-items">{cart.map((item) => <div className="cart-item" key={item.key}><div className="cart-item-art"><CakeSlice size={20} /></div><div className="cart-item-info"><strong>{item.name}</strong><small>{item.weight} · {money(item.price)} each</small><div className="quantity-control"><button onClick={() => changeQuantity(item.key, -1)} aria-label={`Remove one ${item.name}`}><Minus size={13} /></button><span>{item.quantity}</span><button onClick={() => changeQuantity(item.key, 1)} aria-label={`Add one ${item.name}`}><Plus size={13} /></button></div></div><b>{money(item.price * item.quantity)}</b></div>)}</div><div className="cart-summary"><div><span>Subtotal</span><strong>{money(cartTotal)}</strong></div><small>We'll confirm your pickup or delivery details with you.</small><button className="button button-primary button-full" onClick={() => { setCartOpen(false); setCheckoutOpen(true); }}>Continue to checkout <ArrowRight size={16} /></button></div></>}</aside></div>}
-      {checkoutOpen && <Checkout cart={cart} total={cartTotal} onClose={() => setCheckoutOpen(false)} onSuccess={(order) => { setCart([]); setCheckoutOpen(false); onOrderPlaced(order); }} />}
+      {checkoutOpen && <Checkout cart={cart} total={cartTotal} operations={operations} onClose={() => setCheckoutOpen(false)} onSuccess={(order) => { setCart([]); setCheckoutOpen(false); onOrderPlaced(order); }} />}
     </>
   );
 }
@@ -496,8 +507,13 @@ function CustomerAccount() {
   </div>;
 }
 
-function Checkout({ cart, total, onClose, onSuccess }) {
-  const [form, setForm] = useState({ name: "", phone: "", email: "", fulfillment: "pickup", address: "", paymentMethod: "upi", notes: "" });
+function Checkout({ cart, total, operations, onClose, onSuccess }) {
+  const initialFulfillment = operations.pickupEnabled ? "pickup" : "delivery";
+  const [form, setForm] = useState({
+    name: "", phone: "", email: "", fulfillment: initialFulfillment, address: "",
+    postalCode: operations.deliveryZones[0]?.postalCode || "", requestedAt: "",
+    paymentMethod: "upi", notes: ""
+  });
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const submit = async (event) => {
@@ -511,6 +527,8 @@ function Checkout({ cart, total, onClose, onSuccess }) {
           customer: { name: form.name, phone: form.phone, email: form.email, address: form.address },
           items: cart.map((item) => ({ productId: item.productId, weight: item.weight, quantity: item.quantity })),
           fulfillment: form.fulfillment,
+          requestedAt: form.requestedAt || null,
+          deliveryPostalCode: form.fulfillment === "delivery" ? form.postalCode : null,
           source: "website",
           paymentMethod: form.paymentMethod,
           notes: form.notes
@@ -524,7 +542,34 @@ function Checkout({ cart, total, onClose, onSuccess }) {
     }
   };
   const set = (key, value) => setForm((current) => ({ ...current, [key]: value }));
-  return <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><form className="checkout-modal" onSubmit={submit}><div className="modal-heading"><div><span className="eyebrow">LET'S MAKE IT OFFICIAL</span><h3>One sweet order.</h3></div><button type="button" className="icon-button" onClick={onClose} aria-label="Close checkout"><X size={20} /></button></div><div className="checkout-order-summary"><span>{cart.reduce((sum, item) => sum + item.quantity, 0)} cake{cart.length === 1 && cart[0].quantity === 1 ? "" : "s"}</span><strong>{money(total)}</strong></div><div className="form-grid"><label>Your name<input required minLength="2" maxLength="100" value={form.name} onChange={(event) => set("name", event.target.value)} placeholder="The name we should know" /></label><label>Phone number<input required minLength="7" maxLength="25" value={form.phone} onChange={(event) => set("phone", event.target.value)} placeholder="+91" /></label><label className="form-span">Email <span>(optional)</span><input type="email" value={form.email} onChange={(event) => set("email", event.target.value)} placeholder="you@example.com" /></label><label>How would you like it?<select value={form.fulfillment} onChange={(event) => set("fulfillment", event.target.value)}><option value="pickup">I'll pick it up</option><option value="delivery">I'd like delivery</option></select></label><label>Pay at the bakery<select value={form.paymentMethod} onChange={(event) => set("paymentMethod", event.target.value)}><option value="upi">UPI</option><option value="cash">Cash</option></select></label>{form.fulfillment === "delivery" && <label className="form-span">Delivery address<input required maxLength="500" value={form.address} onChange={(event) => set("address", event.target.value)} placeholder="House, street, locality, city" /></label>}<label className="form-span">A note for our bakers <span>(optional)</span><textarea rows="2" maxLength="500" value={form.notes} onChange={(event) => set("notes", event.target.value)} placeholder="A message on the cake, a special request..." /></label></div>{error && <div className="form-error" role="alert">{error}</div>}<p className="checkout-note"><Clock3 size={15} /> We’ll call to confirm your order and collection time. Payment is arranged directly with the bakery.</p><button disabled={submitting} className="button button-primary button-full">{submitting ? "Placing your order…" : <>Place your order · {money(total)} <ArrowRight size={16} /></>}</button></form></div>;
+  const deliveryZone = operations.deliveryZones.find((zone) => zone.postalCode === form.postalCode);
+  const deliveryAvailable = operations.deliveryEnabled && operations.deliveryZones.length > 0;
+  const orderTotal = total + (form.fulfillment === "delivery" ? deliveryZone?.fee || 0 : 0);
+  const minimumDateTime = minimumIndiaDateTime(operations.minimumLeadTimeHours);
+  const canPlaceOrder = operations.pickupEnabled || deliveryAvailable;
+  return <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><form className="checkout-modal" onSubmit={submit}>
+    <div className="modal-heading"><div><span className="eyebrow">LET'S MAKE IT OFFICIAL</span><h3>One sweet order.</h3></div><button type="button" className="icon-button" onClick={onClose} aria-label="Close checkout"><X size={20} /></button></div>
+    <div className="checkout-order-summary"><span>{cart.reduce((sum, item) => sum + item.quantity, 0)} cake{cart.length === 1 && cart[0].quantity === 1 ? "" : "s"}{form.fulfillment === "delivery" && deliveryZone ? ` · delivery ${money(deliveryZone.fee)}` : ""}</span><strong>{money(orderTotal)}</strong></div>
+    <div className="form-grid">
+      <label>Your name<input required minLength="2" maxLength="100" value={form.name} onChange={(event) => set("name", event.target.value)} placeholder="The name we should know" /></label>
+      <label>Phone number<input required minLength="7" maxLength="25" value={form.phone} onChange={(event) => set("phone", event.target.value)} placeholder="+91" /></label>
+      <label className="form-span">Email <span>(optional)</span><input type="email" value={form.email} onChange={(event) => set("email", event.target.value)} placeholder="you@example.com" /></label>
+      <label>How would you like it?<select value={form.fulfillment} onChange={(event) => set("fulfillment", event.target.value)}>{operations.pickupEnabled && <option value="pickup">I'll pick it up</option>}{deliveryAvailable && <option value="delivery">I'd like delivery</option>}</select></label>
+      <label>Pay at the bakery<select value={form.paymentMethod} onChange={(event) => set("paymentMethod", event.target.value)}><option value="upi">UPI</option><option value="cash">Cash</option></select></label>
+      {form.fulfillment === "delivery" && <>
+        <label className="form-span">Delivery area<select required value={form.postalCode} onChange={(event) => set("postalCode", event.target.value)}>{operations.deliveryZones.map((zone) => <option key={zone.postalCode} value={zone.postalCode}>{zone.postalCode} · {zone.fee ? `delivery ${money(zone.fee)}` : "no delivery fee"}</option>)}</select></label>
+        <label className="form-span">Delivery address<input required maxLength="500" value={form.address} onChange={(event) => set("address", event.target.value)} placeholder="House, street, locality, city" /></label>
+        {deliveryZone?.minimumOrder > total && <p className="form-span checkout-inline-note">This area has a {money(deliveryZone.minimumOrder)} minimum order.</p>}
+      </>}
+      {(operations.minimumLeadTimeHours > 0 || operations.maximumOrdersPerDay > 0) && <label className="form-span">Requested pickup or delivery time<input type="datetime-local" required min={minimumDateTime} value={form.requestedAt} onChange={(event) => set("requestedAt", event.target.value)} /><small>Choose a time at least {operations.minimumLeadTimeHours} hours ahead. We’ll confirm it with you.</small></label>}
+      {operations.minimumLeadTimeHours === 0 && operations.maximumOrdersPerDay === 0 && <label className="form-span">Requested pickup or delivery time <span>(optional)</span><input type="datetime-local" min={minimumDateTime} value={form.requestedAt} onChange={(event) => set("requestedAt", event.target.value)} /></label>}
+      <label className="form-span">A note for our bakers <span>(optional)</span><textarea rows="2" maxLength="500" value={form.notes} onChange={(event) => set("notes", event.target.value)} placeholder="A message on the cake, a special request..." /></label>
+    </div>
+    {!canPlaceOrder && <div className="form-error" role="status">Online ordering is temporarily unavailable. Please call or WhatsApp the bakery.</div>}
+    {error && <div className="form-error" role="alert">{error}</div>}
+    <p className="checkout-note"><Clock3 size={15} /> We’ll call to confirm your order and collection time. Payment is arranged directly with the bakery.</p>
+    <button disabled={submitting || !canPlaceOrder || (form.fulfillment === "delivery" && (!deliveryZone || total < deliveryZone.minimumOrder))} className="button button-primary button-full">{submitting ? "Placing your order…" : <>Place your order · {money(orderTotal)} <ArrowRight size={16} /></>}</button>
+  </form></div>;
 }
 
 function OrderConfirmation({ order, onClose }) {
@@ -541,6 +586,8 @@ function Admin({ products }) {
   const [orders, setOrders] = useState([]);
   const [applications, setApplications] = useState([]);
   const [stats, setStats] = useState(null);
+  const [analytics, setAnalytics] = useState(null);
+  const [adminProducts, setAdminProducts] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
@@ -573,14 +620,18 @@ function Admin({ products }) {
     setLoading(true);
     setError("");
     try {
-      const [orderData, statsData, applicationData] = await Promise.all([
+      const [orderData, statsData, applicationData, analyticsData, productData] = await Promise.all([
         api("/api/admin/orders"),
         api("/api/admin/stats"),
-        api("/api/admin/owner-applications")
+        api("/api/admin/owner-applications"),
+        api("/api/admin/analytics?days=30"),
+        api("/api/admin/products")
       ]);
       setOrders(orderData);
       setStats(statsData);
       setApplications(applicationData);
+      setAnalytics(analyticsData);
+      setAdminProducts(productData);
     } catch (err) {
       setError(err.message);
       if (err.message.includes("sign in") || err.message.includes("owner accounts")) setAuthenticated(false);
@@ -633,6 +684,8 @@ function Admin({ products }) {
       setOrders([]);
       setStats(null);
       setApplications([]);
+      setAnalytics(null);
+      setAdminProducts([]);
     } catch (requestError) {
       setError(requestError.message);
     }
@@ -642,19 +695,196 @@ function Admin({ products }) {
 
   const filteredOrders = orders.filter((order) => statusFilter === "all" || order.status === statusFilter);
   return <div className="admin-shell">
-    <aside className="admin-sidebar"><Brand /><div className="admin-side-label">WORKSPACE</div><nav className="admin-nav">{[["overview", "Overview", Store], ["orders", "Orders", PackageCheck], ["pos", "Counter sale", CreditCard], ["applications", "Access requests", ShieldCheck], ["menu", "Menu & prices", CakeSlice]].map(([key, label, Icon]) => <button key={key} className={view === key ? "admin-nav-item selected" : "admin-nav-item"} onClick={() => setView(key)}><Icon size={17} />{label}{key === "orders" && orders.filter((order) => !["completed", "cancelled"].includes(order.status)).length > 0 && <span className="nav-count">{orders.filter((order) => !["completed", "cancelled"].includes(order.status)).length}</span>}{key === "applications" && applications.length > 0 && <span className="nav-count">{applications.length}</span>}</button>)}</nav><div className="sidebar-bottom"><div className="online-indicator"><span /> Your bakery is open</div><button className="signout-button" onClick={logout}><DoorOpen size={16} /> Sign out</button></div></aside>
+    <aside className="admin-sidebar"><Brand /><div className="admin-side-label">WORKSPACE</div><nav className="admin-nav">{[["overview", "Overview", Store], ["analytics", "Analytics", BarChart3], ["orders", "Orders", PackageCheck], ["customers", "Customers", Users], ["pos", "Counter sale", CreditCard], ["applications", "Access requests", ShieldCheck], ["menu", "Menu & prices", CakeSlice], ["settings", "Order settings", Settings2]].map(([key, label, Icon]) => <button key={key} title={label} aria-label={label} className={view === key ? "admin-nav-item selected" : "admin-nav-item"} onClick={() => setView(key)}><Icon size={17} />{label}{key === "orders" && orders.filter((order) => !["completed", "cancelled"].includes(order.status)).length > 0 && <span className="nav-count">{orders.filter((order) => !["completed", "cancelled"].includes(order.status)).length}</span>}{key === "applications" && applications.length > 0 && <span className="nav-count">{applications.length}</span>}</button>)}</nav><div className="sidebar-bottom"><div className="online-indicator"><span /> Bakery workspace ready</div><button className="signout-button" onClick={logout}><DoorOpen size={16} /> Sign out</button></div></aside>
     <main className="admin-main"><header className="admin-topbar"><div><a href="/" className="back-to-store"><ArrowLeft size={15} /> Customer storefront</a><span className="topbar-divider">/</span><span>Bakery workspace</span></div><div className="admin-user"><span className="user-avatar">C</span><span><strong>Chanda Bakery</strong><small>Owner account</small></span><ChevronDown size={15} /></div></header>
       <div className="admin-content">
         {error && <div className="admin-error" role="alert">{error}<button onClick={() => setError("")}><X size={15} /></button></div>}
         {message && <div className="admin-toast"><Check size={15} />{message}</div>}
-        {view === "overview" && <Overview stats={stats} orders={orders} setView={setView} loading={loading} />}
+        {view === "overview" && <Overview stats={stats} analytics={analytics} orders={orders} setView={setView} loading={loading} />}
+        {view === "analytics" && <AnalyticsView />}
         {view === "orders" && <OrdersView orders={filteredOrders} statusFilter={statusFilter} setStatusFilter={setStatusFilter} onAdvance={updateStatus} loading={loading} onRefresh={refresh} />}
+        {view === "customers" && <CustomersView />}
         {view === "pos" && <PosView products={products} onCreated={async () => { await refresh(); setView("orders"); setMessage("Your counter order was added to the order board."); window.setTimeout(() => setMessage(""), 2600); }} />}
         {view === "applications" && <OwnerApplicationsView applications={applications} onReview={reviewApplication} />}
-        {view === "menu" && <MenuView products={products} />}
+        {view === "menu" && <MenuView products={adminProducts} onProductsUpdated={setAdminProducts} />}
+        {view === "settings" && <OperationsSettingsView />}
       </div>
     </main>
   </div>;
+}
+
+function AnalyticsView() {
+  const [days, setDays] = useState(30);
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    api(`/api/admin/analytics?days=${days}`).then((result) => {
+      if (active) setData(result);
+    }).catch((requestError) => {
+      if (active) setError(requestError.message);
+    }).finally(() => {
+      if (active) setLoading(false);
+    });
+    return () => { active = false; };
+  }, [days]);
+  const dailySales = useMemo(() => {
+    const values = new Map((data?.salesByDay || []).map((item) => [item.date, item]));
+    return Array.from({ length: days }, (_, index) => {
+      const date = new Date();
+      date.setUTCHours(0, 0, 0, 0);
+      date.setUTCDate(date.getUTCDate() - (days - index - 1));
+      const key = date.toISOString().slice(0, 10);
+      return values.get(key) || { date: key, orders: 0, booked_sales: 0 };
+    });
+  }, [data, days]);
+  const peakSales = Math.max(1, ...dailySales.map((item) => item.booked_sales || 0));
+  return <>
+    <div className="admin-page-heading"><div><span className="eyebrow">KNOW WHAT'S WORKING</span><h1>Bakery analytics</h1><p>Order and sales trends based on the records in your workspace.</p></div><label className="period-picker">Period<select value={days} onChange={(event) => setDays(Number(event.target.value))}><option value={7}>Last 7 days</option><option value={30}>Last 30 days</option><option value={90}>Last 90 days</option></select></label></div>
+    {error && <div className="form-error" role="alert">{error}</div>}
+    {loading && !data ? <div className="table-state"><span className="loader" />Loading bakery analytics...</div> : data && <>
+      <div className="stat-grid analytics-kpis">{[
+        [ShoppingBag, "Orders placed", data.summary.orders, `${days}-day period`, "pink"],
+        [CreditCard, "Booked sales", money(data.summary.bookedSales), "Excludes cancelled orders", "cream"],
+        [CakeSlice, "Average order value", money(data.summary.averageOrderValue), "Booked sales per active order", "sage"],
+        [Users, "Repeat customers", `${data.summary.repeatCustomerRate}%`, `${data.summary.repeatCustomers} of ${data.summary.activeCustomers} customers`, "lavender"]
+      ].map(([Icon, title, value, note, tint]) => <div className="stat-card" key={title}><div className={`stat-icon ${tint}`}><Icon size={18} /></div><span className="stat-title">{title}</span><strong>{value}</strong><small>{note}</small></div>)}</div>
+      <div className="analytics-panels">
+        <section className="analytics-panel sales-chart-panel"><div className="analytics-panel-heading"><div><h2>Booked sales</h2><p>Daily order value · {data.from} to today</p></div><BarChart3 size={18} /></div><div className="sales-chart" aria-label="Daily booked sales chart">{dailySales.map((item) => <div className="sales-bar-column" key={item.date} title={`${item.date}: ${money(item.booked_sales)}`}><span style={{ height: `${Math.max(3, (item.booked_sales / peakSales) * 100)}%` }} /><small>{days === 7 ? item.date.slice(5) : item.date.slice(8)}</small></div>)}</div></section>
+        <section className="analytics-panel"><div className="analytics-panel-heading"><div><h2>Top cakes</h2><p>By booked sales</p></div><CakeSlice size={18} /></div>{data.topProducts.length ? data.topProducts.map((product) => <div className="analytics-list-row" key={product.product_name}><span><strong>{product.product_name}</strong><small>{product.quantity} sold</small></span><b>{money(product.sales)}</b></div>) : <p className="analytics-empty">No non-cancelled product sales in this period yet.</p>}</section>
+        <section className="analytics-panel"><div className="analytics-panel-heading"><div><h2>Order channels</h2><p>Where orders came from</p></div><Store size={18} /></div>{data.salesByChannel.length ? data.salesByChannel.map((channel) => <div className="analytics-list-row" key={channel.source}><span><strong className="capitalize">{channel.source}</strong><small>{channel.orders} orders</small></span><b>{money(channel.booked_sales)}</b></div>) : <p className="analytics-empty">Your channel breakdown will appear here.</p>}</section>
+        <section className="analytics-panel"><div className="analytics-panel-heading"><div><h2>Order outcomes</h2><p>All orders in this period</p></div><PackageCheck size={18} /></div><div className="analytics-outcomes"><span><strong>{data.summary.completedOrders}</strong><small>Completed</small></span><span><strong>{data.summary.cancelledOrders}</strong><small>Cancelled</small></span><span><strong>{Math.max(0, data.summary.orders - data.summary.completedOrders - data.summary.cancelledOrders)}</strong><small>In progress</small></span></div></section>
+      </div>
+    </>}
+  </>;
+}
+
+function CustomersView() {
+  const [query, setQuery] = useState("");
+  const [search, setSearch] = useState("");
+  const [customers, setCustomers] = useState([]);
+  const [selected, setSelected] = useState(null);
+  const [notes, setNotes] = useState("");
+  const [tags, setTags] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const loadCustomers = useCallback(async (value = "") => {
+    setLoading(true);
+    setError("");
+    try {
+      const result = await api(`/api/admin/customers?search=${encodeURIComponent(value)}`);
+      setCustomers(result);
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+  useEffect(() => { loadCustomers(); }, [loadCustomers]);
+  const openCustomer = async (customer) => {
+    setSelected({ customer, orders: [] });
+    try {
+      const details = await api(`/api/admin/customers/${customer.id}`);
+      setSelected(details);
+      setNotes(details.customer.notes || "");
+      setTags(details.customer.tags.join(", "));
+    } catch (requestError) {
+      setError(requestError.message);
+    }
+  };
+  const saveCustomer = async (event) => {
+    event.preventDefault();
+    setError("");
+    try {
+      const response = await api(`/api/admin/customers/${selected.customer.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ notes, tags: [...new Set(tags.split(",").map((tag) => tag.trim()).filter(Boolean))] })
+      });
+      setSelected((current) => ({ ...current, customer: response.customer }));
+      setNotice("Customer notes saved.");
+      window.setTimeout(() => setNotice(""), 2200);
+      await loadCustomers(search);
+    } catch (requestError) {
+      setError(requestError.message);
+    }
+  };
+  const customer = selected?.customer;
+  const contactDigits = customer?.phone.replace(/\D/g, "");
+  return <>
+    <div className="admin-page-heading"><div><span className="eyebrow">PEOPLE BEHIND THE CELEBRATIONS</span><h1>Customer book</h1><p>Order history and useful notes, kept together for thoughtful manual follow-up.</p></div><span className="menu-count">{customers.length} CUSTOMERS</span></div>
+    {error && <div className="admin-error" role="alert">{error}<button onClick={() => setError("")}><X size={15} /></button></div>}
+    {notice && <div className="account-notice"><Check size={15} />{notice}</div>}
+    <div className="crm-layout">
+      <section className="crm-list-panel">
+        <form className="crm-search" onSubmit={(event) => { event.preventDefault(); setSearch(query); loadCustomers(query); }}><label className="search-field"><Search size={16} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search name, phone or email" /></label><button className="button button-outline">Search</button></form>
+        <div className="crm-customer-list">{loading ? <div className="table-state"><span className="loader" />Loading customers...</div> : customers.map((item) => <button className={`crm-customer-row ${customer?.id === item.id ? "selected" : ""}`} key={item.id} onClick={() => openCustomer(item)}><span className="crm-avatar">{item.name.slice(0, 1).toUpperCase()}</span><span className="crm-customer-name"><strong>{item.name}</strong><small>{item.phone} · {item.orderCount} orders</small></span><b>{money(item.lifetimeValue)}</b></button>)}{!loading && customers.length === 0 && <div className="crm-empty"><Users size={23} /><strong>No customers found</strong><span>Customers appear here after their first order.</span></div>}</div>
+      </section>
+      {customer ? <section className="crm-detail-panel">
+        <div className="crm-profile-heading"><span className="crm-avatar large">{customer.name.slice(0, 1).toUpperCase()}</span><div><h2>{customer.name}</h2><p>{customer.email || "No email recorded"}</p></div><div className="crm-contact-actions"><a className="button button-outline" href={`tel:${customer.phone}`}><Phone size={14} /> Call</a>{contactDigits?.length >= 7 && <a className="button button-outline" href={`https://wa.me/${contactDigits}`} target="_blank" rel="noreferrer"><MessageCircle size={14} /> WhatsApp</a>}</div></div>
+        <div className="crm-metrics"><span><strong>{customer.orderCount}</strong><small>Orders</small></span><span><strong>{money(customer.lifetimeValue)}</strong><small>Lifetime value</small></span><span><strong>{customer.lastOrderAt ? new Date(customer.lastOrderAt).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "—"}</strong><small>Last order</small></span></div>
+        <form className="crm-notes-form" onSubmit={saveCustomer}><label>Team notes<textarea rows="3" maxLength="2000" value={notes} onChange={(event) => setNotes(event.target.value)} placeholder="Remember a favourite flavour or useful order detail..." /></label><label>Tags <span>(comma separated)</span><input value={tags} onChange={(event) => setTags(event.target.value)} placeholder="Regular, birthday, custom cake" /></label><button className="button button-primary"><Save size={14} /> Save customer notes</button></form>
+        <div className="crm-order-history"><h3>Order history</h3>{selected.orders.length ? selected.orders.map((order) => <article className="crm-order-row" key={order.id}><div><strong>{order.public_id}</strong><small>{new Date(order.created_at).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })} · {order.items.map((item) => `${item.product_name} (${item.weight})`).join(", ")}</small></div><span className={`status-pill status-${order.status}`}>{statusNames[order.status]}</span><b>{money(order.total)}</b></article>) : <p className="analytics-empty">No linked orders yet.</p>}</div>
+      </section> : <section className="crm-detail-panel crm-detail-empty"><Users size={27} /><strong>Choose a customer</strong><span>Open a profile to see order history and save helpful notes.</span></section>}
+    </div>
+  </>;
+}
+
+function OperationsSettingsView() {
+  const [settings, setSettings] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  useEffect(() => {
+    let active = true;
+    api("/api/admin/settings").then((value) => {
+      if (active) setSettings(value);
+    }).catch((requestError) => {
+      if (active) setError(requestError.message);
+    }).finally(() => {
+      if (active) setLoading(false);
+    });
+    return () => { active = false; };
+  }, []);
+  const set = (key, value) => setSettings((current) => ({ ...current, [key]: value }));
+  const updateZone = (index, key, value) => set("deliveryZones", settings.deliveryZones.map((zone, zoneIndex) => zoneIndex === index ? { ...zone, [key]: value } : zone));
+  const save = async (event) => {
+    event.preventDefault();
+    setError("");
+    setSaving(true);
+    try {
+      const updated = await api("/api/admin/settings", { method: "PUT", body: JSON.stringify(settings) });
+      setSettings(updated);
+      setNotice("Order settings saved.");
+      window.setTimeout(() => setNotice(""), 2400);
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+  if (loading) return <div className="table-state"><span className="loader" />Loading order settings...</div>;
+  if (!settings) return <div className="form-error" role="alert">{error || "Order settings could not be loaded."}</div>;
+  return <>
+    <div className="admin-page-heading"><div><span className="eyebrow">YOUR RULES, YOUR CALL</span><h1>Order settings</h1><p>Only offer pickup, delivery areas and lead times that the bakery can support.</p></div><span className="menu-count">OWNER CONTROLLED</span></div>
+    {error && <div className="admin-error" role="alert">{error}<button onClick={() => setError("")}><X size={15} /></button></div>}
+    {notice && <div className="account-notice"><Check size={15} />{notice}</div>}
+    <form className="settings-form" onSubmit={save}>
+      <section className="settings-panel"><div className="settings-panel-heading"><div><h2>Ways to receive orders</h2><p>Delivery remains off until you configure one or more postcodes.</p></div><Settings2 size={19} /></div>
+        <label className="settings-toggle"><span><strong>Pickup orders</strong><small>Allow customers to place pickup requests online.</small></span><input type="checkbox" checked={settings.pickupEnabled} onChange={(event) => set("pickupEnabled", event.target.checked)} /></label>
+        <label className="settings-toggle"><span><strong>Delivery orders</strong><small>Only enabled delivery postcodes will be accepted.</small></span><input type="checkbox" checked={settings.deliveryEnabled} onChange={(event) => set("deliveryEnabled", event.target.checked)} /></label>
+        <div className="settings-number-grid"><label>Minimum preparation time <span>(hours · 0 means no minimum)</span><input type="number" min="0" max="168" value={settings.minimumLeadTimeHours} onChange={(event) => set("minimumLeadTimeHours", Number(event.target.value))} /></label><label>Daily order capacity <span>(orders · 0 means unlimited)</span><input type="number" min="0" max="1000" value={settings.maximumOrdersPerDay} onChange={(event) => set("maximumOrdersPerDay", Number(event.target.value))} /></label></div>
+      </section>
+      <section className="settings-panel"><div className="settings-panel-heading"><div><h2>Delivery areas</h2><p>Set exact postcodes, delivery fees and minimum basket totals. No areas are assumed.</p></div><MapPin size={19} /></div>
+        <div className="delivery-zone-list">{settings.deliveryZones.map((zone, index) => <div className="delivery-zone-row" key={`${zone.postalCode}-${index}`}><label>Postal code<input inputMode="numeric" maxLength="6" value={zone.postalCode} onChange={(event) => updateZone(index, "postalCode", event.target.value.replace(/\D/g, "").slice(0, 6))} /></label><label>Delivery fee (₹)<input type="number" min="0" value={zone.fee} onChange={(event) => updateZone(index, "fee", Number(event.target.value))} /></label><label>Minimum order (₹)<input type="number" min="0" value={zone.minimumOrder} onChange={(event) => updateZone(index, "minimumOrder", Number(event.target.value))} /></label><button type="button" className="icon-button zone-remove" onClick={() => set("deliveryZones", settings.deliveryZones.filter((_, zoneIndex) => zoneIndex !== index))} aria-label={`Remove postcode ${zone.postalCode}`}><X size={17} /></button></div>)}</div>
+        <button type="button" className="button button-outline" onClick={() => set("deliveryZones", [...settings.deliveryZones, { postalCode: "", fee: 0, minimumOrder: 0 }])}><Plus size={14} /> Add delivery postcode</button>
+      </section>
+      <div className="settings-save-row"><p>Customers will see the current options at checkout. All delivery rules are also checked by the server.</p><button className="button button-primary" disabled={saving}><Save size={15} />{saving ? "Saving settings…" : "Save order settings"}</button></div>
+    </form>
+  </>;
 }
 
 function OwnerAuth({ setupRequired, ownerSetupConfigured, form, setForm, onSubmit, error }) {
@@ -677,9 +907,9 @@ function OwnerApplicationsView({ applications, onReview }) {
   </>;
 }
 
-function Overview({ stats, orders, setView, loading }) {
+function Overview({ stats, analytics, orders, setView, loading }) {
   const recentOrders = orders.slice(0, 5);
-  return <><div className="admin-page-heading"><div><span className="eyebrow">YOUR LITTLE BAKERY, AT A GLANCE</span><h1>Good day, Chanda <span>✳</span></h1><p>Here's what's happening at the bakery today.</p></div><button className="button button-primary" onClick={() => setView("pos")}><Plus size={16} /> New counter order</button></div><div className="stat-grid">{[[ShoppingBag, "Orders today", stats?.ordersToday ?? "—", "All order channels", "pink"], [CreditCard, "Order value today", stats ? money(stats.orderValueToday) : "—", "Excluding cancelled orders", "cream"], [PackageCheck, "In the kitchen", stats?.activeOrders ?? "—", "Orders to take care of", "sage"], [Users, "Your customers", stats?.totalCustomers ?? "—", "Across all orders", "lavender"]].map(([Icon, title, value, note, tint]) => <div className="stat-card" key={title}><div className={`stat-icon ${tint}`}><Icon size={18} /></div><span className="stat-title">{title}</span><strong>{value}</strong><small>{note}</small></div>)}</div><div className="admin-section-heading"><div><h2>Recent orders</h2><p>A little peek at what's on the table.</p></div><button className="text-action" onClick={() => setView("orders")}>All orders <ArrowRight size={15} /></button></div><div className="orders-table-wrap"><OrderTable orders={recentOrders} loading={loading} compact /></div><div className="admin-note"><Sparkles size={17} /><span><strong>Every order, one place.</strong> Website, walk-in, phone and WhatsApp orders all meet in the same kitchen queue.</span></div></>;
+  return <><div className="admin-page-heading"><div><span className="eyebrow">YOUR LITTLE BAKERY, AT A GLANCE</span><h1>Good day, Chanda <span>✳</span></h1><p>Here's what's happening at the bakery today.</p></div><button className="button button-primary" onClick={() => setView("pos")}><Plus size={16} /> New counter order</button></div><div className="stat-grid">{[[ShoppingBag, "Orders today", stats?.ordersToday ?? "—", "All order channels", "pink"], [CreditCard, "Order value today", stats ? money(stats.orderValueToday) : "—", "Excluding cancelled orders", "cream"], [PackageCheck, "In the kitchen", stats?.activeOrders ?? "—", "Orders to take care of", "sage"], [Users, "Your customers", stats?.totalCustomers ?? "—", "Across all orders", "lavender"]].map(([Icon, title, value, note, tint]) => <div className="stat-card" key={title}><div className={`stat-icon ${tint}`}><Icon size={18} /></div><span className="stat-title">{title}</span><strong>{value}</strong><small>{note}</small></div>)}</div><div className="admin-section-heading"><div><h2>Performance · last 30 days</h2><p>Booked sales and customer return rate.</p></div><button className="text-action" onClick={() => setView("analytics")}>Open analytics <ArrowRight size={15} /></button></div><div className="overview-kpi-strip"><div><span>Booked sales</span><strong>{analytics ? money(analytics.summary.bookedSales) : "—"}</strong></div><div><span>Average order value</span><strong>{analytics ? money(analytics.summary.averageOrderValue) : "—"}</strong></div><div><span>Repeat customers</span><strong>{analytics ? `${analytics.summary.repeatCustomerRate}%` : "—"}</strong></div><div><span>Cancelled orders</span><strong>{analytics?.summary.cancelledOrders ?? "—"}</strong></div></div><div className="admin-section-heading"><div><h2>Recent orders</h2><p>A little peek at what's on the table.</p></div><button className="text-action" onClick={() => setView("orders")}>All orders <ArrowRight size={15} /></button></div><div className="orders-table-wrap"><OrderTable orders={recentOrders} loading={loading} compact /></div><div className="admin-note"><Sparkles size={17} /><span><strong>Every order, one place.</strong> Website, walk-in, phone and WhatsApp orders all meet in the same kitchen queue.</span></div></>;
 }
 
 function OrdersView({ orders, statusFilter, setStatusFilter, onAdvance, loading, onRefresh }) {
@@ -702,8 +932,13 @@ function PosView({ products, onCreated }) {
   const [customer, setCustomer] = useState({ name: "Walk-in customer", phone: "" });
   const [source, setSource] = useState("walk-in");
   const [paymentMethod, setPaymentMethod] = useState("upi");
+  const [operations, setOperations] = useState(null);
+  const [requestedAt, setRequestedAt] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
+  useEffect(() => {
+    api("/api/admin/settings").then(setOperations).catch((requestError) => setError(requestError.message));
+  }, []);
   const availableProducts = products.filter((product) => product.halfPrice && product.name.toLowerCase().includes(query.toLowerCase()));
   const total = items.reduce((sum, item) => sum + item.price * item.quantity, 0);
   const addItem = () => {
@@ -717,21 +952,69 @@ function PosView({ products, onCreated }) {
     if (!items.length) { setError("Add at least one cake to this order."); return; }
     setError(""); setSubmitting(true);
     try {
-      await api("/api/admin/orders", { method: "POST", body: JSON.stringify({ customer, items: items.map((item) => ({ productId: item.productId, weight: item.weight, quantity: item.quantity })), fulfillment: "pickup", source, paymentMethod }) });
+      await api("/api/admin/orders", { method: "POST", body: JSON.stringify({ customer, items: items.map((item) => ({ productId: item.productId, weight: item.weight, quantity: item.quantity })), fulfillment: "pickup", requestedAt: requestedAt || null, source, paymentMethod }) });
       setItems([]); setCustomer({ name: "Walk-in customer", phone: "" });
       onCreated();
     } catch (err) { setError(err.message); }
     finally { setSubmitting(false); }
   };
-  return <><div className="admin-page-heading"><div><span className="eyebrow">ONE COUNTER, ONE ORDER SYSTEM</span><h1>Counter sale</h1><p>Ring up a walk-in, phone or WhatsApp order.</p></div><span className="pos-open-badge"><span /> READY FOR ORDERS</span></div><form className="pos-layout" onSubmit={submit}><div className="pos-left"><div className="pos-block-heading"><div><h2>Add a cake</h2><p>Search your bakery menu.</p></div><label className="search-field pos-search"><Search size={15} /><input value={query} onChange={(event) => { setQuery(event.target.value); setSelected(null); }} placeholder="Find a flavour" /></label></div><div className="pos-product-list">{availableProducts.slice(0, 8).map((product) => <button type="button" className={`pos-product ${selected?.id === product.id ? "pos-product-selected" : ""}`} key={product.id} onClick={() => setSelected(product)}><img src={product.imageUrl} alt="" /><span><strong>{product.name}</strong><small>½ kg from {money(product.halfPrice)}</small></span><Plus size={16} /></button>)}{availableProducts.length === 0 && <p className="pos-no-results">No matching cakes. Try another flavour.</p>}</div>{selected && <div className="pos-selection"><div><strong>{selected.name}</strong><button type="button" className="icon-button" onClick={() => setSelected(null)} aria-label="Remove selected product"><X size={16} /></button></div><div className="pos-selection-controls"><select value={weight} onChange={(event) => setWeight(event.target.value)}><option value="0.5kg">½ kg · {money(selected.halfPrice)}</option><option value="1kg">1 kg · {money(selected.kiloPrice)}</option></select><div className="quantity-control"><button type="button" onClick={() => setQuantity(Math.max(1, quantity - 1))}><Minus size={13} /></button><span>{quantity}</span><button type="button" onClick={() => setQuantity(Math.min(20, quantity + 1))}><Plus size={13} /></button></div><button type="button" className="text-action" onClick={addItem}>Add to order <ArrowRight size={14} /></button></div></div>}</div><div className="pos-right"><div className="pos-ticket"><div className="ticket-heading"><span><ShoppingBag size={17} /> CURRENT ORDER</span><strong>{items.length} item{items.length === 1 ? "" : "s"}</strong></div>{items.length === 0 ? <div className="ticket-empty"><CakeSlice size={24} /><span>Choose a cake to<br />start this order.</span></div> : <div className="ticket-items">{items.map((item, index) => <div className="ticket-item" key={`${item.productId}-${index}`}><div><strong>{item.name}</strong><small>{item.quantity} × {item.weight}</small></div><strong>{money(item.price * item.quantity)}</strong><button type="button" onClick={() => setItems((current) => current.filter((_, itemIndex) => itemIndex !== index))} aria-label={`Remove ${item.name}`}><X size={14} /></button></div>)}</div>}<div className="ticket-fields"><label>Order channel<select value={source} onChange={(event) => setSource(event.target.value)}><option value="walk-in">Walk-in</option><option value="phone">Phone</option><option value="whatsapp">WhatsApp</option></select></label><label>Customer name<input required minLength="2" maxLength="100" value={customer.name} onChange={(event) => setCustomer({ ...customer, name: event.target.value })} /></label><label>Phone number<input required minLength="7" maxLength="25" value={customer.phone} onChange={(event) => setCustomer({ ...customer, phone: event.target.value })} placeholder="+91" /></label><label>Payment at bakery<select value={paymentMethod} onChange={(event) => setPaymentMethod(event.target.value)}><option value="upi">UPI</option><option value="cash">Cash</option></select></label></div><div className="ticket-total"><span>Total</span><strong>{money(total)}</strong></div>{error && <div className="form-error" role="alert">{error}</div>}<button disabled={submitting} className="button button-primary button-full">{submitting ? "Saving order…" : <>Add to central orders <ArrowRight size={15} /></>}</button><p className="ticket-footnote">This sale joins the same production queue as online orders.</p></div></div></form></>;
+  return <><div className="admin-page-heading"><div><span className="eyebrow">ONE COUNTER, ONE ORDER SYSTEM</span><h1>Counter sale</h1><p>Ring up a walk-in, phone or WhatsApp order.</p></div><span className="pos-open-badge"><span /> READY FOR ORDERS</span></div><form className="pos-layout" onSubmit={submit}><div className="pos-left"><div className="pos-block-heading"><div><h2>Add a cake</h2><p>Search your bakery menu.</p></div><label className="search-field pos-search"><Search size={15} /><input value={query} onChange={(event) => { setQuery(event.target.value); setSelected(null); }} placeholder="Find a flavour" /></label></div><div className="pos-product-list">{availableProducts.slice(0, 8).map((product) => <button type="button" className={`pos-product ${selected?.id === product.id ? "pos-product-selected" : ""}`} key={product.id} onClick={() => setSelected(product)}><img src={product.imageUrl} alt="" /><span><strong>{product.name}</strong><small>½ kg from {money(product.halfPrice)}</small></span><Plus size={16} /></button>)}{availableProducts.length === 0 && <p className="pos-no-results">No matching cakes. Try another flavour.</p>}</div>{selected && <div className="pos-selection"><div><strong>{selected.name}</strong><button type="button" className="icon-button" onClick={() => setSelected(null)} aria-label="Remove selected product"><X size={16} /></button></div><div className="pos-selection-controls"><select value={weight} onChange={(event) => setWeight(event.target.value)}><option value="0.5kg">½ kg · {money(selected.halfPrice)}</option><option value="1kg">1 kg · {money(selected.kiloPrice)}</option></select><div className="quantity-control"><button type="button" onClick={() => setQuantity(Math.max(1, quantity - 1))}><Minus size={13} /></button><span>{quantity}</span><button type="button" onClick={() => setQuantity(Math.min(20, quantity + 1))}><Plus size={13} /></button></div><button type="button" className="text-action" onClick={addItem}>Add to order <ArrowRight size={14} /></button></div></div>}</div><div className="pos-right"><div className="pos-ticket"><div className="ticket-heading"><span><ShoppingBag size={17} /> CURRENT ORDER</span><strong>{items.length} item{items.length === 1 ? "" : "s"}</strong></div>{items.length === 0 ? <div className="ticket-empty"><CakeSlice size={24} /><span>Choose a cake to<br />start this order.</span></div> : <div className="ticket-items">{items.map((item, index) => <div className="ticket-item" key={`${item.productId}-${index}`}><div><strong>{item.name}</strong><small>{item.quantity} × {item.weight}</small></div><strong>{money(item.price * item.quantity)}</strong><button type="button" onClick={() => setItems((current) => current.filter((_, itemIndex) => itemIndex !== index))} aria-label={`Remove ${item.name}`}><X size={14} /></button></div>)}</div>}<div className="ticket-fields"><label>Order channel<select value={source} onChange={(event) => setSource(event.target.value)}><option value="walk-in">Walk-in</option><option value="phone">Phone</option><option value="whatsapp">WhatsApp</option></select></label><label>Customer name<input required minLength="2" maxLength="100" value={customer.name} onChange={(event) => setCustomer({ ...customer, name: event.target.value })} /></label><label>Phone number<input required minLength="7" maxLength="25" value={customer.phone} onChange={(event) => setCustomer({ ...customer, phone: event.target.value })} placeholder="+91" /></label><label>Payment at bakery<select value={paymentMethod} onChange={(event) => setPaymentMethod(event.target.value)}><option value="upi">UPI</option><option value="cash">Cash</option></select></label>{operations && (operations.minimumLeadTimeHours > 0 || operations.maximumOrdersPerDay > 0) && <label>Requested pickup time<input type="datetime-local" required min={minimumIndiaDateTime(operations.minimumLeadTimeHours)} value={requestedAt} onChange={(event) => setRequestedAt(event.target.value)} /></label>}</div><div className="ticket-total"><span>Total</span><strong>{money(total)}</strong></div>{error && <div className="form-error" role="alert">{error}</div>}<button disabled={submitting || !operations} className="button button-primary button-full">{submitting ? "Saving order…" : !operations ? "Loading order rules…" : <>Add to central orders <ArrowRight size={15} /></>}</button><p className="ticket-footnote">This sale joins the same production queue as online orders.</p></div></div></form></>;
 }
 
-function MenuView({ products }) {
-  return <><div className="admin-page-heading"><div><span className="eyebrow">A LITTLE SOMETHING FOR EVERYONE</span><h1>Menu & prices</h1><p>Your current cake menu and pricing, in one place.</p></div><span className="menu-count">{products.length} MENU ITEMS</span></div><div className="menu-admin-list">{products.map((product) => <div className="menu-admin-row" key={product.id}><img src={product.imageUrl} alt="" /><div className="menu-admin-name"><strong>{product.name}</strong><small>{product.category}{product.featured ? " · Bakery favourite" : ""}</small></div>{product.halfPrice ? <><span><small>½ kg</small><strong>{money(product.halfPrice)}</strong></span><span><small>1 kg</small><strong>{money(product.kiloPrice)}</strong></span></> : <span className="enquire-admin">Price on enquiry</span>}</div>)}</div><p className="menu-admin-note"><BadgeCheck size={16} /> Prices shown are from the supplied Chanda Bakery menu. Dry cake prices were not listed; please confirm directly before selling.</p></>;
+function MenuView({ products, onProductsUpdated }) {
+  const [items, setItems] = useState(products);
+  const [editingId, setEditingId] = useState(null);
+  const [draft, setDraft] = useState(null);
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const beginEdit = (product) => {
+    setEditingId(product.id);
+    setDraft({ ...product });
+    setError("");
+  };
+  const save = async (event) => {
+    event.preventDefault();
+    setError("");
+    setSaving(true);
+    try {
+      const { product } = await api(`/api/admin/products/${editingId}`, { method: "PATCH", body: JSON.stringify(draft) });
+      setEditingId(null);
+      setDraft(null);
+      setItems((current) => current.map((item) => item.id === product.id ? product : item));
+      onProductsUpdated((current) => current.map((item) => item.id === product.id ? product : item));
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+  return <>
+    <div className="admin-page-heading"><div><span className="eyebrow">A LITTLE SOMETHING FOR EVERYONE</span><h1>Menu & prices</h1><p>Edit prices, update menu details, or temporarily hide an item.</p></div><span className="menu-count">{products.length} MENU ITEMS</span></div>
+    {error && <div className="admin-error" role="alert">{error}<button onClick={() => setError("")}><X size={15} /></button></div>}
+    <div className="menu-admin-list">{items.map((product) => editingId === product.id && draft ? <form className="menu-edit-row" key={product.id} onSubmit={save}>
+      <img src={draft.imageUrl} alt="" />
+      <div className="menu-edit-fields">
+        <label>Product name<input required minLength="2" maxLength="100" value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></label>
+        <label>Category<input required minLength="2" maxLength="50" value={draft.category} onChange={(event) => setDraft({ ...draft, category: event.target.value })} /></label>
+        <label>½ kg price<input type="number" min="1" value={draft.halfPrice ?? ""} onChange={(event) => setDraft({ ...draft, halfPrice: event.target.value ? Number(event.target.value) : null })} placeholder="Blank = enquiry only" /></label>
+        <label>1 kg price<input type="number" min="1" value={draft.kiloPrice ?? ""} onChange={(event) => setDraft({ ...draft, kiloPrice: event.target.value ? Number(event.target.value) : null })} placeholder="Blank = enquiry only" /></label>
+        <label className="menu-image-url">Image URL (HTTPS)<input type="url" required value={draft.imageUrl} onChange={(event) => setDraft({ ...draft, imageUrl: event.target.value })} /></label>
+        <label className="menu-checkbox"><input type="checkbox" checked={draft.featured} onChange={(event) => setDraft({ ...draft, featured: event.target.checked })} /> Bakery favourite</label>
+        <label className="menu-checkbox"><input type="checkbox" checked={draft.active} onChange={(event) => setDraft({ ...draft, active: event.target.checked })} /> Visible in menu</label>
+      </div>
+      <div className="menu-edit-actions"><button className="button button-primary" disabled={saving}><Save size={14} />{saving ? "Saving…" : "Save"}</button><button type="button" className="button button-outline" onClick={() => { setEditingId(null); setDraft(null); }}>Cancel</button></div>
+    </form> : <div className={`menu-admin-row ${product.active ? "" : "menu-item-hidden"}`} key={product.id}>
+      <img src={product.imageUrl} alt="" /><div className="menu-admin-name"><strong>{product.name}</strong><small>{product.category}{product.featured ? " · Bakery favourite" : ""}{product.active ? "" : " · Hidden from customers"}</small></div>
+      {product.halfPrice ? <><span><small>½ kg</small><strong>{money(product.halfPrice)}</strong></span><span><small>1 kg</small><strong>{money(product.kiloPrice)}</strong></span></> : <span className="enquire-admin">Price on enquiry</span>}
+      <button className="button button-outline menu-edit-button" onClick={() => beginEdit(product)}><Pencil size={13} /> Edit</button>
+    </div>)}</div>
+    <p className="menu-admin-note"><BadgeCheck size={16} /> Prices shown began with the supplied menu. Dry cake prices remain enquiry-only until you set both sizes.</p>
+  </>;
 }
 
 function App() {
   const [products, setProducts] = useState([]);
+  const [operations, setOperations] = useState(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [confirmation, setConfirmation] = useState(null);
@@ -741,13 +1024,19 @@ function App() {
     localStorage.removeItem("chanda-customer-token");
     localStorage.removeItem("chanda-owner-token");
     localStorage.removeItem("chanda-customer");
-    api("/api/products").then(setProducts).catch((error) => setLoadError(error.message)).finally(() => setLoading(false));
+    Promise.all([api("/api/products"), api("/api/operations")])
+      .then(([productData, operationData]) => {
+        setProducts(productData);
+        setOperations(operationData);
+      })
+      .catch((error) => setLoadError(error.message))
+      .finally(() => setLoading(false));
   }, []);
   if (admin) return <Admin products={products} />;
   if (account) return <CustomerAccount />;
   if (loading) return <div className="page-loading"><span className="loader" />Setting the table...</div>;
   if (loadError) return <div className="page-error"><CakeSlice size={28} /><h1>We'll be right back.</h1><p>{loadError}</p><button className="button button-primary" onClick={() => window.location.reload()}>Try again</button></div>;
-  return <><Shop products={products} onOrderPlaced={setConfirmation} />{confirmation && <OrderConfirmation order={confirmation} onClose={() => setConfirmation(null)} />}</>;
+  return <><Shop products={products} operations={operations} onOrderPlaced={setConfirmation} />{confirmation && <OrderConfirmation order={confirmation} onClose={() => setConfirmation(null)} />}</>;
 }
 
 export default App;

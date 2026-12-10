@@ -17,16 +17,24 @@ import {
   createOrder,
   createOwnerApplication,
   createUser,
+  getAnalytics,
+  getBusinessSettings,
+  getCustomerDetails,
   getCustomerOwnerApplication,
   findUserByEmail,
   getDashboardStats,
   getOrder,
   initializeDatabase,
   listCustomerOrders,
+  listAllProducts,
+  listCustomers,
   listOwnerApplications,
   listOrders,
   listProducts,
   reviewOwnerApplication,
+  saveBusinessSettings,
+  updateCustomerProfile,
+  updateProduct,
   updateOrderStatus
 } from "./db.js";
 
@@ -86,9 +94,49 @@ const orderSchema = z.object({
     quantity: z.number().int().min(1).max(20)
   })).min(1).max(30),
   fulfillment: z.enum(["pickup", "delivery"]),
+  requestedAt: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/).nullable().optional(),
+  deliveryPostalCode: z.string().regex(/^\d{6}$/).nullable().optional(),
   source: z.enum(["website", "walk-in", "phone", "whatsapp"]),
   paymentMethod: z.enum(["cash", "upi"]),
   notes: z.string().trim().max(500).optional()
+});
+const businessSettingsSchema = z.object({
+  pickupEnabled: z.boolean(),
+  deliveryEnabled: z.boolean(),
+  minimumLeadTimeHours: z.number().int().min(0).max(168),
+  maximumOrdersPerDay: z.number().int().min(0).max(1000),
+  deliveryZones: z.array(z.object({
+    postalCode: z.string().regex(/^\d{6}$/),
+    fee: z.number().int().min(0).max(100000),
+    minimumOrder: z.number().int().min(0).max(1000000)
+  })).max(100)
+}).superRefine((settings, context) => {
+  const postalCodes = settings.deliveryZones.map((zone) => zone.postalCode);
+  if (new Set(postalCodes).size !== postalCodes.length) {
+    context.addIssue({ code: "custom", path: ["deliveryZones"], message: "Each delivery postal code must be unique." });
+  }
+  if (settings.deliveryEnabled && settings.deliveryZones.length === 0) {
+    context.addIssue({ code: "custom", path: ["deliveryZones"], message: "Add at least one delivery area before enabling delivery." });
+  }
+});
+const productUpdateSchema = z.object({
+  name: z.string().trim().min(2).max(100),
+  category: z.string().trim().min(2).max(50),
+  halfPrice: z.number().int().positive().max(1000000).nullable(),
+  kiloPrice: z.number().int().positive().max(1000000).nullable(),
+  imageUrl: z.string().url().refine((value) => new URL(value).protocol === "https:", "Product image must use HTTPS."),
+  featured: z.boolean(),
+  active: z.boolean()
+}).refine((product) => (product.halfPrice === null) === (product.kiloPrice === null), {
+  message: "Enter both cake prices or leave both blank for enquiry-only pricing.",
+  path: ["halfPrice"]
+});
+const customerProfileSchema = z.object({
+  notes: z.string().trim().max(2000),
+  tags: z.array(z.string().trim().min(1).max(30)).max(12)
+}).refine((profile) => new Set(profile.tags).size === profile.tags.length, {
+  message: "Customer tags must be unique.",
+  path: ["tags"]
 });
 
 function createToken(user) {
@@ -153,6 +201,13 @@ const requireCustomer = authenticatedAs("customer");
 
 app.get("/api/health", (_request, response) => response.json({ status: "ok" }));
 app.get("/api/products", (_request, response) => response.json(listProducts()));
+app.get("/api/operations", (_request, response) => {
+  const settings = getBusinessSettings();
+  response.json({
+    ...settings,
+    deliveryEnabled: settings.deliveryEnabled && settings.deliveryZones.length > 0
+  });
+});
 app.get("/api/auth/status", (_request, response) => response.json({
   setupRequired: countOwners() === 0,
   ownerSetupConfigured: Boolean(process.env.OWNER_SETUP_TOKEN)
@@ -247,6 +302,45 @@ app.post("/api/orders", optionalCustomer, (request, response) => {
 
 app.get("/api/admin/stats", requireOwner, (_request, response) => response.json(getDashboardStats()));
 app.get("/api/admin/orders", requireOwner, (_request, response) => response.json(listOrders()));
+app.get("/api/admin/analytics", requireOwner, (request, response) => {
+  const parsed = z.coerce.number().int().refine((days) => [7, 30, 90].includes(days)).safeParse(request.query.days || 30);
+  if (!parsed.success) return response.status(400).json({ error: "Choose an analytics period of 7, 30, or 90 days." });
+  response.json(getAnalytics(parsed.data));
+});
+app.get("/api/admin/customers", requireOwner, (request, response) => {
+  const parsed = z.string().trim().max(100).safeParse(request.query.search || "");
+  if (!parsed.success) return response.status(400).json({ error: "Customer search must be 100 characters or fewer." });
+  response.json(listCustomers(parsed.data));
+});
+app.get("/api/admin/customers/:id", requireOwner, (request, response) => {
+  const id = z.coerce.number().int().positive().safeParse(request.params.id);
+  if (!id.success) return response.status(400).json({ error: "Customer not found." });
+  const customer = getCustomerDetails(id.data);
+  if (!customer) return response.status(404).json({ error: "Customer not found." });
+  response.json(customer);
+});
+app.patch("/api/admin/customers/:id", requireOwner, (request, response) => {
+  const id = z.coerce.number().int().positive().safeParse(request.params.id);
+  const profile = customerProfileSchema.safeParse(request.body);
+  if (!id.success || !profile.success) return response.status(400).json({ error: "Check the customer notes and tags, then try again." });
+  const customer = updateCustomerProfile(id.data, profile.data);
+  if (!customer) return response.status(404).json({ error: "Customer not found." });
+  response.json({ customer });
+});
+app.get("/api/admin/products", requireOwner, (_request, response) => response.json(listAllProducts()));
+app.patch("/api/admin/products/:id", requireOwner, (request, response) => {
+  const parsed = productUpdateSchema.safeParse(request.body);
+  if (!parsed.success) return response.status(400).json({ error: "Check the product name, prices, image URL, and visibility settings." });
+  const product = updateProduct({ ...parsed.data, id: request.params.id });
+  if (!product) return response.status(404).json({ error: "Product not found." });
+  response.json({ product });
+});
+app.get("/api/admin/settings", requireOwner, (_request, response) => response.json(getBusinessSettings()));
+app.put("/api/admin/settings", requireOwner, (request, response) => {
+  const parsed = businessSettingsSchema.safeParse(request.body);
+  if (!parsed.success) return response.status(400).json({ error: parsed.error.issues[0]?.message || "Check the order settings and delivery areas." });
+  response.json(saveBusinessSettings(parsed.data));
+});
 app.get("/api/admin/owner-applications", requireOwner, (_request, response) => response.json(listOwnerApplications()));
 app.patch("/api/admin/owner-applications/:id", requireOwner, (request, response) => {
   const parsed = z.object({ decision: z.enum(["approved", "rejected"]) }).safeParse(request.body);

@@ -1,0 +1,21 @@
+# Chanda Bakery
+
+> Chanda Bakery is a neighbourhood bakery in Dibiyapur, Uttar Pradesh, India, offering celebration cakes and familiar flavours.
+
+## Public information
+
+- Website: https://chanda-bakery.vercel.app/
+- Menu: https://chanda-bakery.vercel.app/#menu
+- Frequently asked questions: https://chanda-bakery.vercel.app/#faq
+- Address: 1369, Nehru Kunj, Gail Gaon, Dibiyapur, Uttar Pradesh 206244, India
+- Phone and WhatsApp: +91 81930 83083
+- Current opening hours: check the live Google Business listing or contact the bakery; hours are not published here because they can change.
+
+## Ordering notes
+
+- Online orders are requests and are confirmed by the bakery team.
+- Pickup and delivery availability is determined by the bakery's current settings; delivery may be unavailable.
+- Cash and UPI are arranged directly with the bakery. The website does not process payments.
+- Dry cake prices and ingredient/allergen details should be confirmed with the bakery.
+
+This file is an informational convention, not a search-ranking guarantee or permission to access private account or owner pages.
