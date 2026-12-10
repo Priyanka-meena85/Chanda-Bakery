@@ -18,10 +18,11 @@ const CustomerAccount = lazy(() => import("./Account.jsx"));
 
 const initialMenuProducts = seedProducts.map((product) => ({ ...product, active: true }));
 const cartStorageKey = "chanda-cart-v1";
+const savedStorageKey = "chanda-saved-v1";
 
-function readSavedCart() {
+function readStoredList(storage, key) {
   try {
-    const raw = window.sessionStorage.getItem(cartStorageKey);
+    const raw = storage.getItem(key);
     const parsed = raw ? JSON.parse(raw) : [];
     return Array.isArray(parsed) ? parsed : [];
   } catch {
@@ -32,11 +33,15 @@ function readSavedCart() {
 function Shop({ products, operations, currentCustomer, syncError, syncing, onRetrySync, onOrderPlaced }) {
   const [category, setCategory] = useState("All cakes");
   const [search, setSearch] = useState("");
-  const [cart, setCart] = useState(readSavedCart);
+  const [sortBy, setSortBy] = useState("featured");
+  const [savedIds, setSavedIds] = useState(() => readStoredList(window.localStorage, savedStorageKey));
+  const [cart, setCart] = useState(() => readStoredList(window.sessionStorage, cartStorageKey));
   const [addons, setAddons] = useState([]);
   const [cartOpen, setCartOpen] = useState(false);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
+  const [quickViewProduct, setQuickViewProduct] = useState(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [activeSection, setActiveSection] = useState("home");
   const [notice, setNotice] = useState("");
   useEffect(() => {
     try {
@@ -45,18 +50,55 @@ function Shop({ products, operations, currentCustomer, syncError, syncing, onRet
       // Ignore storage quota errors in private browsing.
     }
   }, [cart]);
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(savedStorageKey, JSON.stringify(savedIds));
+    } catch {
+      // Ignore storage quota errors in private browsing.
+    }
+  }, [savedIds]);
+  useEffect(() => {
+    if (typeof IntersectionObserver !== "function") return undefined;
+    const ids = ["home", "how-to-order", "menu", "track-order", "story", "faq", "visit"];
+    const elements = ids.map((id) => document.getElementById(id)).filter(Boolean);
+    if (!elements.length) return undefined;
+    const observer = new IntersectionObserver((entries) => {
+      const visible = entries.filter((entry) => entry.isIntersecting).sort((a, b) => b.intersectionRatio - a.intersectionRatio);
+      if (visible[0]?.target?.id) setActiveSection(visible[0].target.id);
+    }, { rootMargin: "-25% 0px -55% 0px", threshold: [0.1, 0.35] });
+    elements.forEach((element) => observer.observe(element));
+    return () => observer.disconnect();
+  }, []);
+  const toggleSaved = (id) => setSavedIds((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]);
   const categories = useMemo(() => {
     const standard = ["Chocolate", "Classic", "Fruit", "Indian favourites", "Dry cakes"];
     const available = new Set(products.map((product) => product.category));
-    return ["All cakes", "Bakery favourites", "Under ₹500", ...standard, ...[...available].filter((item) => !standard.includes(item)).sort()];
-  }, [products]);
-  const visibleProducts = useMemo(() => products.filter((product) => {
-    const categoryMatches = category === "All cakes"
-      || (category === "Bakery favourites" ? product.featured
-        : category === "Under ₹500" ? Boolean(product.halfPrice && product.halfPrice <= 500)
-          : product.category === category);
-    return categoryMatches && product.name.toLowerCase().includes(search.trim().toLowerCase());
-  }), [category, products, search]);
+    return [
+      "All cakes",
+      "Bakery favourites",
+      ...(savedIds.length > 0 ? [`Saved (${savedIds.length})`] : []),
+      "Under ₹500",
+      ...standard,
+      ...[...available].filter((item) => !standard.includes(item)).sort()
+    ];
+  }, [products, savedIds.length]);
+  const visibleProducts = useMemo(() => {
+    const filtered = products.filter((product) => {
+      const categoryMatches = category === "All cakes"
+        || (category === "Bakery favourites" ? product.featured
+          : category.startsWith("Saved (") ? savedIds.includes(product.id)
+            : category === "Under ₹500" ? Boolean(product.halfPrice && product.halfPrice <= 500)
+              : product.category === category);
+      return categoryMatches && product.name.toLowerCase().includes(search.trim().toLowerCase());
+    });
+    if (sortBy === "price-asc") {
+      return [...filtered].sort((a, b) => (a.halfPrice ?? 999999) - (b.halfPrice ?? 999999));
+    }
+    if (sortBy === "price-desc") {
+      return [...filtered].sort((a, b) => (b.halfPrice ?? -1) - (a.halfPrice ?? -1));
+    }
+    return filtered;
+  }, [category, products, savedIds, search, sortBy]);
   const cartCount = cart.reduce((sum, item) => sum + item.quantity, 0);
   const cartTotal = cart.reduce((total, item) => total + item.price * item.quantity, 0);
   const selectedAddons = celebrationAddons.filter((addon) => addons.includes(addon.id));
@@ -87,7 +129,17 @@ function Shop({ products, operations, currentCustomer, syncError, syncing, onRet
       <header className="site-header">
         <Brand />
         <nav className="main-nav" aria-label="Main navigation">
-          <a className="nav-active" href="#home">Home</a><a href="#menu">Our cakes</a><a href="#how-to-order">How to order</a><a href="#track-order">Track order</a><a href="#story">Our story</a><a href="#faq">FAQs</a><a href="#visit">Find us</a>
+          {[
+            ["home", "Home"],
+            ["how-to-order", "How to order"],
+            ["menu", "Our cakes"],
+            ["track-order", "Track order"],
+            ["story", "Our story"],
+            ["faq", "FAQs"],
+            ["visit", "Find us"]
+          ].map(([id, label]) => (
+            <a key={id} className={activeSection === id ? "nav-active" : ""} href={`#${id}`}>{label}</a>
+          ))}
         </nav>
         <div className="header-actions">
           <a className="text-link admin-link" href="/admin">Bakery team <ArrowUpRight size={14} /></a>
@@ -165,38 +217,47 @@ function Shop({ products, operations, currentCustomer, syncError, syncing, onRet
 
         <section className="order-guide section-wrap" id="how-to-order">
           <div className="order-guide-heading">
-            <div className="eyebrow"><span className="eyebrow-line" /> A LITTLE CELEBRATION, MADE SIMPLE</div>
-            <h2>Your cake is just<br /><em>a few sweet steps away.</em></h2>
+            <div>
+              <div className="eyebrow"><span className="eyebrow-line" /> A LITTLE CELEBRATION, MADE SIMPLE</div>
+              <h2>Your cake is just<br /><em>a few sweet steps away.</em></h2>
+            </div>
+            <a className="button button-outline" href="#menu">Explore the cake menu <ArrowRight size={15} /></a>
           </div>
           <div className="order-steps">
-            <article className="order-step"><span className="order-step-number">01</span><span className="order-step-icon"><CakeSlice size={20} /></span><h3>Find your favourite</h3><p>Browse the menu and choose a cake and size for your celebration.</p></article>
-            <article className="order-step"><span className="order-step-number">02</span><span className="order-step-icon"><ShoppingBag size={20} /></span><h3>Place your order</h3><p>Add it to your bag and share the details at checkout.</p></article>
-            <article className="order-step"><span className="order-step-number">03</span><span className="order-step-icon"><Phone size={20} /></span><h3>We'll confirm together</h3><p>Our bakery team will call to confirm your order and collection or delivery details.</p></article>
+            <article className="order-step"><span className="order-step-number">01</span><span className="order-step-icon"><CakeSlice size={20} /></span><h3>Find your favourite</h3><p>Browse the menu, check ½ kg or 1 kg servings, and pick your flavour.</p></article>
+            <article className="order-step"><span className="order-step-number">02</span><span className="order-step-icon"><ShoppingBag size={20} /></span><h3>Customize &amp; place order</h3><p>Choose eggless style, cake message, candles or topper, and checkout in seconds.</p></article>
+            <article className="order-step"><span className="order-step-number">03</span><span className="order-step-icon"><Phone size={20} /></span><h3>We bake &amp; confirm</h3><p>Our bakery team calls to confirm collection or local Dibiyapur delivery.</p></article>
           </div>
-          <a className="order-guide-link" href="#menu">Explore the cake menu <ArrowRight size={15} /></a>
         </section>
 
         <section className="menu-section section-wrap" id="menu">
           <div className="section-heading">
             <div><div className="eyebrow"><span className="eyebrow-line" /> A CAKE FOR EVERY KIND OF DAY</div><h2>A little something <em>sweet.</em></h2></div>
-            <p>From timeless favourites to the one you've been dreaming about. Every cake is a reason to gather around.</p>
+            <p>From timeless favourites to the one you've been dreaming about. Every cake is baked fresh to order.</p>
           </div>
           <div className="menu-toolbar">
             <div className="category-list" role="tablist" aria-label="Cake categories">
               {categories.map((item) => <button key={item} className={category === item ? "category-chip active" : "category-chip"} onClick={() => setCategory(item)}>{item}</button>)}
             </div>
-            <label className="search-field">
-              <Search size={16} />
-              <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Find a flavour" aria-label="Search cakes" />
-              {search && <button type="button" className="search-clear" onClick={() => setSearch("")} aria-label="Clear search"><X size={14} /></button>}
-            </label>
+            <div className="menu-controls-right">
+              <label className="search-field">
+                <Search size={16} />
+                <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Find a flavour" aria-label="Search cakes" />
+                {search && <button type="button" className="search-clear" onClick={() => setSearch("")} aria-label="Clear search"><X size={14} /></button>}
+              </label>
+              <select className="sort-select" value={sortBy} onChange={(event) => setSortBy(event.target.value)} aria-label="Sort cakes">
+                <option value="featured">Featured</option>
+                <option value="price-asc">Price: Low to High</option>
+                <option value="price-desc">Price: High to Low</option>
+              </select>
+            </div>
           </div>
-          {(category !== "All cakes" || search.trim() || syncError) && (
+          {(category !== "All cakes" || search.trim() || sortBy !== "featured" || syncError) && (
             <div className="menu-meta-bar">
               <span>Showing {visibleProducts.length} of {products.length} cakes</span>
               <div className="menu-meta-actions">
-                {(category !== "All cakes" || search.trim()) && (
-                  <button type="button" className="text-action" onClick={() => { setCategory("All cakes"); setSearch(""); }}>
+                {(category !== "All cakes" || search.trim() || sortBy !== "featured") && (
+                  <button type="button" className="text-action" onClick={() => { setCategory("All cakes"); setSearch(""); setSortBy("featured"); }}>
                     Clear filters
                   </button>
                 )}
@@ -209,8 +270,17 @@ function Shop({ products, operations, currentCustomer, syncError, syncing, onRet
             </div>
           )}
           <div className="product-grid">
-            {visibleProducts.map((product) => <ProductCard key={product.id} product={product} onAdd={addToCart} />)}
-            {visibleProducts.length === 0 && <div className="empty-products"><Cookie size={25} /><p>No cakes found. Try another flavour.</p><button type="button" className="button button-outline" onClick={() => { setCategory("All cakes"); setSearch(""); }}>Show all cakes</button></div>}
+            {visibleProducts.map((product) => (
+              <ProductCard
+                key={product.id}
+                product={product}
+                saved={savedIds.includes(product.id)}
+                onToggleSave={() => toggleSaved(product.id)}
+                onQuickView={() => setQuickViewProduct(product)}
+                onAdd={addToCart}
+              />
+            ))}
+            {visibleProducts.length === 0 && <div className="empty-products"><Cookie size={25} /><p>No cakes found. Try another flavour or filter.</p><button type="button" className="button button-outline" onClick={() => { setCategory("All cakes"); setSearch(""); setSortBy("featured"); }}>Show all cakes</button></div>}
           </div>
           <div className="menu-footnote"><span><BadgeCheck size={16} /> Prices in INR · freshly prepared to order (eggless available on request)</span><a href={`tel:${phoneNumber}`}>Have a special request? Call us <ArrowRight size={14} /></a></div>
           <CustomCakeBanner />
@@ -347,13 +417,46 @@ function Shop({ products, operations, currentCustomer, syncError, syncing, onRet
         onOpenMenu={() => document.querySelector("#menu")?.scrollIntoView({ behavior: "smooth" })}
         onOpenTrack={() => document.querySelector("#track-order")?.scrollIntoView({ behavior: "smooth" })}
       />
-      {cartOpen && <div className="drawer-backdrop" onMouseDown={(event) => event.target === event.currentTarget && setCartOpen(false)}><aside className="cart-drawer"><div className="drawer-heading"><div><span className="eyebrow">A LITTLE SOMETHING GOOD</span><h3>Your bag <span>({cartCount})</span></h3></div><button className="icon-button" onClick={() => setCartOpen(false)} aria-label="Close bag"><X size={20} /></button></div>{cart.length === 0 ? <div className="cart-empty"><ShoppingBag size={30} /><strong>Your bag is waiting for cake.</strong><button className="button button-primary" onClick={() => { setCartOpen(false); document.querySelector("#menu")?.scrollIntoView({ behavior: "smooth" }); }}>Explore the menu <ArrowRight size={15} /></button></div> : <><div className="cart-items">{cart.map((item) => <div className="cart-item" key={item.key}><div className="cart-item-art"><CakeSlice size={20} /></div><div className="cart-item-info"><strong>{item.name}</strong><small>{item.weight} · {money(item.price)} each</small><div className="quantity-control"><button onClick={() => changeQuantity(item.key, -1)} aria-label={`Remove one ${item.name}`}><Minus size={13} /></button><span>{item.quantity}</span><button onClick={() => changeQuantity(item.key, 1)} aria-label={`Add one ${item.name}`}><Plus size={13} /></button></div></div><b>{money(item.price * item.quantity)}</b></div>)}</div><div className="cart-addons"><span className="cart-addons-title">Complete your celebration (optional)</span><div className="cart-addon-list">{celebrationAddons.map((addon) => { const active = addons.includes(addon.id); return <button type="button" key={addon.id} className={`cart-addon-chip ${active ? "active" : ""}`} onClick={() => toggleAddon(addon.id)}><span>{addon.label}</span><b>+{money(addon.price)}</b></button>; })}</div></div><div className="cart-summary"><div><span>Subtotal</span><strong>{money(grandTotal)}</strong></div><small>We'll confirm your pickup or delivery details with you.</small><button className="button button-primary button-full" onClick={() => { setCartOpen(false); setCheckoutOpen(true); }}>Continue to checkout <ArrowRight size={16} /></button></div></>}</aside></div>}
+      {cartOpen && <div className="drawer-backdrop" onMouseDown={(event) => event.target === event.currentTarget && setCartOpen(false)}><aside className="cart-drawer"><div className="drawer-heading"><div><span className="eyebrow">A LITTLE SOMETHING GOOD</span><h3>Your bag <span>({cartCount})</span></h3></div><button className="icon-button" onClick={() => setCartOpen(false)} aria-label="Close bag"><X size={20} /></button></div>{cart.length === 0 ? <div className="cart-empty"><ShoppingBag size={30} /><strong>Your bag is waiting for cake.</strong><button className="button button-primary" onClick={() => { setCartOpen(false); document.querySelector("#menu")?.scrollIntoView({ behavior: "smooth" }); }}>Explore the menu <ArrowRight size={15} /></button></div> : <><div className="cart-items">{cart.map((item) => <div className="cart-item" key={item.key}><div className="cart-item-art"><CakeSlice size={20} /></div><div className="cart-item-info"><strong>{item.name}</strong><small>{item.weight} · {money(item.price)} each</small><div className="quantity-control"><button onClick={() => changeQuantity(item.key, -1)} aria-label={`Remove one ${item.name}`}><Minus size={13} /></button><span>{item.quantity}</span><button onClick={() => changeQuantity(item.key, 1)} aria-label={`Add one ${item.name}`}><Plus size={13} /></button></div></div><b>{money(item.price * item.quantity)}</b></div>)}</div><div className="cart-addons"><span className="cart-addons-title">Complete your celebration (optional)</span><div className="cart-addon-list">{celebrationAddons.map((addon) => { const active = addons.includes(addon.id); return <button type="button" key={addon.id} className={`cart-addon-chip ${active ? "active" : ""}`} onClick={() => toggleAddon(addon.id)}><span className="cart-addon-name">{active ? <Check size={14} /> : <Plus size={14} />} {addon.label}</span><b>+{money(addon.price)}</b></button>; })}</div></div><div className="cart-summary"><div><span>Subtotal</span><strong>{money(grandTotal)}</strong></div><small>We'll confirm your pickup or delivery details with you.</small><button className="button button-primary button-full" onClick={() => { setCartOpen(false); setCheckoutOpen(true); }}>Continue to checkout <ArrowRight size={16} /></button></div></>}</aside></div>}
+      {quickViewProduct && (
+        <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && setQuickViewProduct(null)}>
+          <div className="quick-view-modal" role="dialog" aria-label={quickViewProduct.name}>
+            <button type="button" className="icon-button quick-view-close" onClick={() => setQuickViewProduct(null)} aria-label="Close cake details"><X size={20} /></button>
+            <div className="quick-view-media">
+              <img src={quickViewProduct.imageUrl} alt={`${quickViewProduct.name} cake`} width="520" height="360" />
+              {quickViewProduct.featured && <span className="product-tag">BAKERY FAVOURITE</span>}
+            </div>
+            <div className="quick-view-body">
+              <div className="product-meta-row">
+                <span className="product-category">{quickViewProduct.category}</span>
+                {quickViewProduct.halfPrice && <span className="product-diet-badge">Eggless available</span>}
+              </div>
+              <h3>{quickViewProduct.name}</h3>
+              <p className="quick-view-desc">Freshly handcrafted at Chanda Bakery in Dibiyapur. Choose 100% Eggless or Classic preparation at checkout, with a custom message piped on top.</p>
+              {quickViewProduct.halfPrice ? (
+                <div className="quick-view-actions">
+                  <button type="button" className="button button-outline" onClick={() => { addToCart(quickViewProduct, "0.5kg"); setQuickViewProduct(null); }}>
+                    Add ½ kg · {money(quickViewProduct.halfPrice)} <small>(4–6 serves)</small>
+                  </button>
+                  <button type="button" className="button button-primary" onClick={() => { addToCart(quickViewProduct, "1kg"); setQuickViewProduct(null); }}>
+                    Add 1 kg · {money(quickViewProduct.kiloPrice)} <small>(8–12 serves)</small>
+                  </button>
+                </div>
+              ) : (
+                <a className="button button-primary button-full" href={`https://wa.me/${phoneNumber.replace("+", "")}?text=${encodeURIComponent(`Hi Chanda Bakery, I'd like to enquire about ${quickViewProduct.name}.`)}`} target="_blank" rel="noreferrer">
+                  <MessageCircle size={16} /> Ask price on WhatsApp
+                </a>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
       {checkoutOpen && <Checkout cart={cart} addons={addons} addonsTotal={addonsTotal} total={grandTotal} currentCustomer={currentCustomer} operations={operations} syncing={syncing} onRetrySync={onRetrySync} onClose={() => setCheckoutOpen(false)} onSuccess={(order) => { setCart([]); setAddons([]); setCheckoutOpen(false); onOrderPlaced(order); }} />}
     </>
   );
 }
 
-function ProductCard({ product, onAdd }) {
+function ProductCard({ product, saved, onToggleSave, onQuickView, onAdd }) {
   const [addedWeight, setAddedWeight] = useState("");
   const handleAdd = (weight) => {
     onAdd(product, weight);
@@ -362,8 +465,12 @@ function ProductCard({ product, onAdd }) {
   };
   return <article className="product-card">
     <div className="product-image">
-      <img src={product.imageUrl} alt={`${product.name} celebration cake at Chanda Bakery Dibiyapur`} width="400" height="296" loading="lazy" decoding="async" />
-      <span className="product-heart"><Heart size={16} /></span>
+      <button type="button" className="product-image-trigger" onClick={onQuickView} aria-label={`Inspect ${product.name}`}>
+        <img src={product.imageUrl} alt={`${product.name} celebration cake at Chanda Bakery Dibiyapur`} width="400" height="296" loading="lazy" decoding="async" />
+      </button>
+      <button type="button" className={`product-heart ${saved ? "saved" : ""}`} onClick={onToggleSave} aria-label={saved ? `Remove ${product.name} from saved` : `Save ${product.name}`} aria-pressed={saved}>
+        <Heart size={16} fill={saved ? "currentColor" : "none"} />
+      </button>
       {product.featured && <span className="product-tag">BAKERY FAVOURITE</span>}
     </div>
     <div className="product-info">
@@ -371,12 +478,12 @@ function ProductCard({ product, onAdd }) {
         <span className="product-category">{product.category}</span>
         {product.halfPrice && <span className="product-diet-badge" title="Eggless preparation available on request">Eggless req.</span>}
       </div>
-      <h3>{product.name}</h3>
+      <h3><button type="button" className="product-title-trigger" onClick={onQuickView}>{product.name}</button></h3>
       {product.halfPrice ? <>
         <div className="product-prices">
-          <span><small>½ kg</small><strong>{money(product.halfPrice)}</strong></span>
+          <span><small>½ kg · 4–6 serves</small><strong>{money(product.halfPrice)}</strong></span>
           <i />
-          <span><small>1 kg</small><strong>{money(product.kiloPrice)}</strong></span>
+          <span><small>1 kg · 8–12 serves</small><strong>{money(product.kiloPrice)}</strong></span>
         </div>
         <div className="product-buttons">
           <button type="button" className={addedWeight === "0.5kg" ? "added" : ""} onClick={() => handleAdd("0.5kg")}>
