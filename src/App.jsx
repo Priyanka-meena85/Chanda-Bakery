@@ -377,6 +377,7 @@ function CustomerAccount() {
   const [authenticated, setAuthenticated] = useState(false);
   const [authLoading, setAuthLoading] = useState(true);
   const [ownerSession, setOwnerSession] = useState(false);
+  const [ownerMfaStep, setOwnerMfaStep] = useState(null);
   const [user, setUser] = useState(null);
   const [registerMode, setRegisterMode] = useState(true);
   const [form, setForm] = useState({ name: "", email: "", password: "" });
@@ -433,6 +434,7 @@ function CustomerAccount() {
       });
       if (response.user.role !== "customer") {
         setOwnerSession(true);
+        setOwnerMfaStep(response.mfaStep || null);
         setUser(response.user);
         return;
       }
@@ -469,6 +471,7 @@ function CustomerAccount() {
       await api("/api/auth/logout", { method: "POST" });
       setAuthenticated(false);
       setOwnerSession(false);
+      setOwnerMfaStep(null);
       setUser(null);
       setOrders([]);
       setApplication(null);
@@ -481,7 +484,7 @@ function CustomerAccount() {
 
   return <div className="account-page">
     <header className="account-header"><Brand /><a href="/" className="back-to-store"><ArrowLeft size={15} /> Back to the bakery</a></header>
-    {ownerSession ? <div className="account-card account-owner-redirect"><div className="auth-symbol"><ShieldCheck size={20} /></div><span className="eyebrow">YOUR OWNER ACCESS IS READY</span><h1>Welcome to the bakery team.</h1><p>You're signed in with an owner account. Head to the bakery workspace to manage orders and applications.</p><a className="button button-primary button-full" href="/admin">Open bakery workspace <ArrowRight size={15} /></a><button className="account-mode-toggle" onClick={signOut}>Sign out</button></div> : !authenticated ? <div className="account-card">
+    {ownerSession ? <div className="account-card account-owner-redirect"><div className="auth-symbol"><ShieldCheck size={20} /></div><span className="eyebrow">{ownerMfaStep ? "OWNER VERIFICATION REQUIRED" : "YOUR OWNER ACCESS IS READY"}</span><h1>{ownerMfaStep ? "One more step." : "Welcome to the bakery team."}</h1><p>{ownerMfaStep ? "Your password is confirmed. Continue to the bakery workspace to set up or verify your authenticator code." : "You're signed in with an owner account. Head to the bakery workspace to manage orders and applications."}</p><a className="button button-primary button-full" href="/admin">{ownerMfaStep ? "Continue owner verification" : "Open bakery workspace"} <ArrowRight size={15} /></a><button className="account-mode-toggle" onClick={signOut}>Sign out</button></div> : !authenticated ? <div className="account-card">
       <div className="auth-symbol"><UserRound size={20} /></div>
       <span className="eyebrow">{registerMode ? "A LITTLE MORE PERSONAL" : "GOOD TO SEE YOU AGAIN"}</span>
       <h1>{registerMode ? "Make yourself at home." : "Welcome back."}</h1>
@@ -582,6 +585,10 @@ function Admin({ products }) {
   const [ownerSetupConfigured, setOwnerSetupConfigured] = useState(false);
   const [authLoading, setAuthLoading] = useState(true);
   const [authError, setAuthError] = useState("");
+  const [mfaStep, setMfaStep] = useState(null);
+  const [mfaEnrollment, setMfaEnrollment] = useState(null);
+  const [mfaCode, setMfaCode] = useState("");
+  const [authBusy, setAuthBusy] = useState(false);
   const [view, setView] = useState("overview");
   const [orders, setOrders] = useState([]);
   const [applications, setApplications] = useState([]);
@@ -598,14 +605,16 @@ function Admin({ products }) {
     let active = true;
     Promise.all([
       api("/api/auth/status"),
+      api("/api/auth/mfa/pending"),
       api("/api/auth/me").catch((err) => {
         if (err.message === "Please sign in to continue.") return null;
         throw err;
       })
-    ]).then(([status, session]) => {
+    ]).then(([status, pendingMfa, session]) => {
       if (!active) return;
       setSetupRequired(status.setupRequired);
       setOwnerSetupConfigured(status.ownerSetupConfigured);
+      setMfaStep(pendingMfa.mfaStep);
       if (session?.user.role === "owner") setAuthenticated(true);
       else if (session?.user) setAuthError("This is a customer account. Sign in with a bakery owner account.");
     }).catch((err) => {
@@ -615,6 +624,19 @@ function Admin({ products }) {
     });
     return () => { active = false; };
   }, []);
+  useEffect(() => {
+    if (mfaStep !== "setup") {
+      setMfaEnrollment(null);
+      return undefined;
+    }
+    let active = true;
+    api("/api/auth/mfa/enrollment").then((enrollment) => {
+      if (active) setMfaEnrollment(enrollment);
+    }).catch((err) => {
+      if (active) setAuthError(err.message);
+    });
+    return () => { active = false; };
+  }, [mfaStep]);
   const refresh = useCallback(async () => {
     if (!authenticated) return;
     setLoading(true);
@@ -644,6 +666,7 @@ function Admin({ products }) {
   const authenticate = async (event) => {
     event.preventDefault();
     setAuthError("");
+    setAuthBusy(true);
     try {
       const data = await api(setupRequired ? "/api/auth/setup" : "/api/auth/login", { method: "POST", body: JSON.stringify(authForm) });
       if (data.user.role !== "owner") {
@@ -651,8 +674,27 @@ function Admin({ products }) {
         setAuthError("This is a customer account. Bakery owner access requires approval.");
         return;
       }
+      if (data.mfaStep) {
+        setMfaStep(data.mfaStep);
+        setAuthForm((current) => ({ ...current, password: "", setupToken: "" }));
+        return;
+      }
       setAuthenticated(true);
     } catch (err) { setAuthError(err.message); }
+    finally { setAuthBusy(false); }
+  };
+  const verifyOwnerMfa = async (event) => {
+    event.preventDefault();
+    setAuthError("");
+    setAuthBusy(true);
+    try {
+      const endpoint = mfaStep === "setup" ? "/api/auth/mfa/enable" : "/api/auth/mfa/verify";
+      await api(endpoint, { method: "POST", body: JSON.stringify({ code: mfaCode }) });
+      setMfaStep(null);
+      setMfaCode("");
+      setAuthenticated(true);
+    } catch (err) { setAuthError(err.message); }
+    finally { setAuthBusy(false); }
   };
   const updateStatus = async (order, status) => {
     setError("");
@@ -691,7 +733,7 @@ function Admin({ products }) {
     }
   };
   if (authLoading) return <div className="admin-loading"><span className="loader" />Opening the bakery...</div>;
-  if (!authenticated) return <OwnerAuth setupRequired={setupRequired} ownerSetupConfigured={ownerSetupConfigured} form={authForm} setForm={setAuthForm} onSubmit={authenticate} error={authError} />;
+  if (!authenticated) return <OwnerAuth setupRequired={setupRequired} ownerSetupConfigured={ownerSetupConfigured} form={authForm} setForm={setAuthForm} onSubmit={authenticate} error={authError} mfaStep={mfaStep} enrollment={mfaEnrollment} code={mfaCode} setCode={setMfaCode} onMfaSubmit={verifyOwnerMfa} busy={authBusy} />;
 
   const filteredOrders = orders.filter((order) => statusFilter === "all" || order.status === statusFilter);
   return <div className="admin-shell">
@@ -887,9 +929,46 @@ function OperationsSettingsView() {
   </>;
 }
 
-function OwnerAuth({ setupRequired, ownerSetupConfigured, form, setForm, onSubmit, error }) {
+function OwnerAuth({ setupRequired, ownerSetupConfigured, form, setForm, onSubmit, error, mfaStep, enrollment, code, setCode, onMfaSubmit, busy }) {
   const set = (key, value) => setForm((current) => ({ ...current, [key]: value }));
-  return <div className="auth-page"><div className="auth-brand"><Brand /></div><div className="auth-card"><div className="auth-symbol"><CakeSlice size={22} /></div><span className="eyebrow">{setupRequired ? "A FRESH START" : "GOOD TO SEE YOU"}</span><h1>{setupRequired ? "Set up your bakery." : "Welcome back."}</h1><p>{setupRequired ? "Create your owner account with the one-time setup key configured by your server." : "Sign in to see orders and keep the good things moving."}</p><form onSubmit={onSubmit}>{setupRequired && <><label>Your name<input required minLength="2" maxLength="80" autoComplete="name" value={form.name} onChange={(event) => set("name", event.target.value)} placeholder="Your name" /></label><label>Email<input required type="email" autoComplete="email" value={form.email} onChange={(event) => set("email", event.target.value)} placeholder="owner@example.com" /></label><label>One-time setup key<input required type="password" autoComplete="off" value={form.setupToken} onChange={(event) => set("setupToken", event.target.value)} placeholder="From the server owner" /></label></>}{!setupRequired && <label>Email<input required type="email" autoComplete="email" value={form.email} onChange={(event) => set("email", event.target.value)} placeholder="owner@example.com" /></label>}<label>Password<input required type="password" autoComplete={setupRequired ? "new-password" : "current-password"} minLength={setupRequired ? "10" : "1"} maxLength="128" value={form.password} onChange={(event) => set("password", event.target.value)} placeholder={setupRequired ? "At least 10 characters" : "Your password"} /></label>{setupRequired && !ownerSetupConfigured && <div className="form-error">Owner setup isn't enabled yet. Add OWNER_SETUP_TOKEN to the server environment first.</div>}{error && <div className="form-error" role="alert">{error}</div>}<button disabled={setupRequired && !ownerSetupConfigured} className="button button-primary button-full">{setupRequired ? "Create owner account" : "Sign in"} <ArrowRight size={16} /></button></form><a className="auth-back" href="/">← Back to the bakery</a></div><span className="auth-footer">CHANDA BAKERY · MADE WITH LOVE</span></div>;
+  return <div className="auth-page">
+    <div className="auth-brand"><Brand /></div>
+    <div className="auth-card">
+      <div className="auth-symbol">{mfaStep ? <ShieldCheck size={22} /> : <CakeSlice size={22} />}</div>
+      <span className="eyebrow">{mfaStep ? "OWNER ACCOUNT PROTECTION" : setupRequired ? "A FRESH START" : "GOOD TO SEE YOU"}</span>
+      <h1>{mfaStep === "setup" ? "Set up verification." : mfaStep === "verify" ? "One more quick check." : setupRequired ? "Set up your bakery." : "Welcome back."}</h1>
+      <p>{mfaStep === "setup"
+        ? "Add this account to an authenticator app using the setup key, then enter its six-digit code."
+        : mfaStep === "verify"
+          ? `Enter the current code from your authenticator app${form.email ? ` for ${form.email}` : ""}.`
+          : setupRequired
+            ? "Create your owner account with the one-time setup key configured by your server."
+            : "Sign in to see orders and keep the good things moving."}</p>
+      {mfaStep ? <form onSubmit={onMfaSubmit}>
+        {mfaStep === "setup" && <div className="mfa-setup-key">
+          <strong>Authenticator setup key</strong>
+          {enrollment ? <code>{enrollment.secret.match(/.{1,4}/g).join(" ")}</code> : <span>Preparing your secure setup key…</span>}
+          <small>Enter it as a time-based code in your authenticator app. Keep this key private.</small>
+        </div>}
+        <label>Six-digit verification code<input required inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength="6" value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="000000" /></label>
+        {error && <div className="form-error" role="alert">{error}</div>}
+        <button disabled={busy || code.length !== 6 || (mfaStep === "setup" && !enrollment)} className="button button-primary button-full">{busy ? "Verifying…" : mfaStep === "setup" ? "Enable owner verification" : "Verify and continue"} <ArrowRight size={16} /></button>
+      </form> : <form onSubmit={onSubmit}>
+        {setupRequired && <>
+          <label>Your name<input required minLength="2" maxLength="80" autoComplete="name" value={form.name} onChange={(event) => set("name", event.target.value)} placeholder="Your name" /></label>
+          <label>Email<input required type="email" autoComplete="email" value={form.email} onChange={(event) => set("email", event.target.value)} placeholder="owner@example.com" /></label>
+          <label>One-time setup key<input required type="password" autoComplete="off" value={form.setupToken} onChange={(event) => set("setupToken", event.target.value)} placeholder="From the server owner" /></label>
+        </>}
+        {!setupRequired && <label>Email<input required type="email" autoComplete="email" value={form.email} onChange={(event) => set("email", event.target.value)} placeholder="owner@example.com" /></label>}
+        <label>Password<input required type="password" autoComplete={setupRequired ? "new-password" : "current-password"} minLength={setupRequired ? "10" : "1"} maxLength="128" value={form.password} onChange={(event) => set("password", event.target.value)} placeholder={setupRequired ? "At least 10 characters" : "Your password"} /></label>
+        {setupRequired && !ownerSetupConfigured && <div className="form-error">Owner setup isn't enabled yet. Add OWNER_SETUP_TOKEN to the server environment first.</div>}
+        {error && <div className="form-error" role="alert">{error}</div>}
+        <button disabled={busy || (setupRequired && !ownerSetupConfigured)} className="button button-primary button-full">{busy ? "One moment…" : setupRequired ? "Create owner account" : "Sign in"} <ArrowRight size={16} /></button>
+      </form>}
+      <a className="auth-back" href="/">← Back to the bakery</a>
+    </div>
+    <span className="auth-footer">CHANDA BAKERY · MADE WITH LOVE</span>
+  </div>;
 }
 
 function OwnerApplicationsView({ applications, onReview }) {

@@ -1,0 +1,70 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import proxy from "../api/[...path].js";
+
+test("Vercel API proxy forwards API requests and same-origin auth headers", async () => {
+  const previousBackend = process.env.BAKERY_API_URL;
+  const previousToken = process.env.BAKERY_PROXY_TOKEN;
+  const previousFetch = globalThis.fetch;
+  let upstream;
+  process.env.BAKERY_API_URL = "https://chanda-api.onrender.com";
+  process.env.BAKERY_PROXY_TOKEN = "private-proxy-secret";
+  globalThis.fetch = async (url, options) => {
+    upstream = { url: String(url), options };
+    return new Response(JSON.stringify({ ok: true }), {
+      status: 201,
+      headers: { "Content-Type": "application/json", "Set-Cookie": "chanda_session=test; HttpOnly; Secure; SameSite=Strict" }
+    });
+  };
+
+  try {
+    const request = new Request("https://chanda-bakery.vercel.app/api/admin/analytics?days=30", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: "chanda_csrf=token",
+        Origin: "https://chanda-bakery.vercel.app",
+        "X-CSRF-Token": "token",
+        "X-Forwarded-For": "203.0.113.10"
+      },
+      body: JSON.stringify({ action: "test" })
+    });
+    const response = await proxy.fetch(request);
+
+    assert.equal(upstream.url, "https://chanda-api.onrender.com/api/admin/analytics?days=30");
+    assert.equal(upstream.options.headers.get("cookie"), "chanda_csrf=token");
+    assert.equal(upstream.options.headers.get("origin"), "https://chanda-bakery.vercel.app");
+    assert.equal(upstream.options.headers.get("x-csrf-token"), "token");
+    assert.equal(upstream.options.headers.get("x-chanda-proxy-token"), "private-proxy-secret");
+    assert.equal(upstream.options.headers.get("x-forwarded-for"), "203.0.113.10");
+    assert.deepEqual(JSON.parse(new TextDecoder().decode(upstream.options.body)), { action: "test" });
+    assert.equal(response.status, 201);
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    assert.match(response.headers.get("set-cookie"), /chanda_session=test/);
+    assert.deepEqual(await response.json(), { ok: true });
+  } finally {
+    globalThis.fetch = previousFetch;
+    if (previousBackend === undefined) delete process.env.BAKERY_API_URL;
+    else process.env.BAKERY_API_URL = previousBackend;
+    if (previousToken === undefined) delete process.env.BAKERY_PROXY_TOKEN;
+    else process.env.BAKERY_PROXY_TOKEN = previousToken;
+  }
+});
+
+test("Vercel API proxy fails closed when backend configuration is missing", async () => {
+  const previousBackend = process.env.BAKERY_API_URL;
+  const previousToken = process.env.BAKERY_PROXY_TOKEN;
+  delete process.env.BAKERY_API_URL;
+  delete process.env.BAKERY_PROXY_TOKEN;
+
+  try {
+    const response = await proxy.fetch(new Request("https://chanda-bakery.vercel.app/api/products"));
+    assert.equal(response.status, 503);
+    assert.deepEqual(await response.json(), { error: "The bakery API proxy is not configured." });
+  } finally {
+    if (previousBackend === undefined) delete process.env.BAKERY_API_URL;
+    else process.env.BAKERY_API_URL = previousBackend;
+    if (previousToken === undefined) delete process.env.BAKERY_PROXY_TOKEN;
+    else process.env.BAKERY_PROXY_TOKEN = previousToken;
+  }
+});

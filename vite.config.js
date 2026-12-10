@@ -1,11 +1,39 @@
-import { defineConfig } from "vite";
+import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react";
 
-export default defineConfig({
-  plugins: [react()],
-  server: {
-    proxy: {
-      "/api": "http://localhost:4000"
+function escapeHtmlAttribute(value) {
+  return value.replace(/[&"<>]/g, (character) => ({
+    "&": "&amp;",
+    "\"": "&quot;",
+    "<": "&lt;",
+    ">": "&gt;"
+  })[character]);
+}
+
+export default defineConfig(({ mode }) => {
+  const environment = { ...loadEnv(mode, process.cwd(), "VITE_"), ...process.env };
+  const verificationTags = [
+    ["google-site-verification", environment.VITE_GOOGLE_SITE_VERIFICATION],
+    ["msvalidate.01", environment.VITE_BING_SITE_VERIFICATION]
+  ].filter(([, value]) => value).map(([name, value]) =>
+    `<meta name="${name}" content="${escapeHtmlAttribute(value)}" />`
+  ).join("\n    ");
+
+  return {
+    plugins: [
+      react(),
+      {
+        name: "search-engine-verification",
+        transformIndexHtml(html) {
+          return html.replace("</head>", `${verificationTags ? `${verificationTags}\n    ` : ""}</head>`);
+        }
+      }
+    ],
+    build: { sourcemap: false },
+    server: {
+      proxy: {
+        "/api": "http://localhost:4000"
+      }
     }
-  }
+  };
 });

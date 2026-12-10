@@ -1,0 +1,24 @@
+services:
+  - type: web
+    name: chanda-bakery-api
+    runtime: node
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_PATH
+        value: /var/data/chanda.sqlite
+      - key: CORS_ORIGIN
+        value: https://chanda-bakery.vercel.app
+      - key: JWT_SECRET
+        generateValue: true
+      - key: BAKERY_PROXY_TOKEN
+        generateValue: true
+      - key: OWNER_SETUP_TOKEN
+        sync: false
+    disk:
+      name: chanda-bakery-data
+      mountPath: /var/data
+      sizeGB: 1

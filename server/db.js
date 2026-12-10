@@ -171,8 +171,20 @@ export async function initializeDatabase() {
     CREATE INDEX IF NOT EXISTS orders_status_idx ON orders(status);
     CREATE INDEX IF NOT EXISTS customers_user_id_idx ON customers(user_id);
   `);
-  const orderColumns = rows("PRAGMA table_info(orders)").map((column) => column.name);
+  const userColumns = rows("PRAGMA table_info(users)").map((column) => column.name);
+  const userMigrations = {
+    mfa_secret: "TEXT",
+    mfa_enabled: "INTEGER NOT NULL DEFAULT 0",
+    mfa_last_step: "INTEGER NOT NULL DEFAULT -1"
+  };
   let migratedSchema = false;
+  for (const [column, definition] of Object.entries(userMigrations)) {
+    if (!userColumns.includes(column)) {
+      database.run(`ALTER TABLE users ADD COLUMN ${column} ${definition}`);
+      migratedSchema = true;
+    }
+  }
+  const orderColumns = rows("PRAGMA table_info(orders)").map((column) => column.name);
   const orderMigrations = {
     customer_user_id: "INTEGER REFERENCES users(id)",
     customer_id: "INTEGER REFERENCES customers(id)",
@@ -571,6 +583,42 @@ export function createUser({ name, email, passwordHash, role = "customer" }) {
 
 export function findUserByEmail(email) {
   return row("SELECT * FROM users WHERE email = ?", [email.toLowerCase()]);
+}
+
+export function findUserById(id) {
+  return row("SELECT id, name, email, role, mfa_secret, mfa_enabled, mfa_last_step FROM users WHERE id = ?", [id]);
+}
+
+export function savePendingMfaSecret(userId, secret) {
+  database.run(
+    `UPDATE users SET mfa_secret = ?
+     WHERE id = ? AND role = 'owner' AND mfa_enabled = 0 AND mfa_secret IS NULL`,
+    [secret, userId]
+  );
+  if (database.getRowsModified() > 0) persist();
+  return findUserById(userId);
+}
+
+export function enableOwnerMfa(userId, secret, verifiedStep) {
+  database.run(
+    `UPDATE users SET mfa_enabled = 1, mfa_last_step = ?
+     WHERE id = ? AND role = 'owner' AND mfa_enabled = 0 AND mfa_secret = ?`,
+    [verifiedStep, userId, secret]
+  );
+  if (database.getRowsModified() === 0) return null;
+  persist();
+  return findUserById(userId);
+}
+
+export function consumeOwnerMfaStep(userId, verifiedStep) {
+  database.run(
+    `UPDATE users SET mfa_last_step = ?
+     WHERE id = ? AND role = 'owner' AND mfa_enabled = 1 AND mfa_last_step < ?`,
+    [verifiedStep, userId, verifiedStep]
+  );
+  if (database.getRowsModified() === 0) return false;
+  persist();
+  return true;
 }
 
 export function listCustomerOrders(userId) {

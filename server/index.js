@@ -1,6 +1,6 @@
 import "dotenv/config";
 import fs from "node:fs";
-import { timingSafeEqual } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import express from "express";
@@ -17,6 +17,8 @@ import {
   createOrder,
   createOwnerApplication,
   createUser,
+  consumeOwnerMfaStep,
+  enableOwnerMfa,
   getAnalytics,
   getBusinessSettings,
   getCustomerDetails,
@@ -24,6 +26,7 @@ import {
   findUserByEmail,
   getDashboardStats,
   getOrder,
+  findUserById,
   initializeDatabase,
   listCustomerOrders,
   listAllProducts,
@@ -33,31 +36,107 @@ import {
   listProducts,
   reviewOwnerApplication,
   saveBusinessSettings,
+  savePendingMfaSecret,
   updateCustomerProfile,
   updateProduct,
   updateOrderStatus
 } from "./db.js";
+import { generateTotpSecret, totpProvisioningUri, verifyTotp } from "./totp.js";
 
 const app = express();
 const port = Number(process.env.PORT || 4000);
-const jwtSecret = process.env.JWT_SECRET || "development-only-not-for-production";
+const jwtSecret = process.env.JWT_SECRET;
+const bakeryProxyToken = process.env.BAKERY_PROXY_TOKEN;
 const production = process.env.NODE_ENV === "production";
-const allowedOrigins = (process.env.CORS_ORIGIN || "http://localhost:5173").split(",").map((origin) => origin.trim());
+const allowedOrigins = (process.env.CORS_ORIGIN || "http://localhost:5173").split(",").map((origin) => origin.trim()).filter(Boolean);
+const allowedOriginSet = new Set(allowedOrigins);
 const clientDirectory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "dist");
 
-if (production && jwtSecret === "development-only-not-for-production") {
-  throw new Error("Set JWT_SECRET to a long, unique value before starting in production.");
+function secretEntropy(value) {
+  const counts = new Map();
+  for (const character of value) counts.set(character, (counts.get(character) || 0) + 1);
+  return [...counts.values()].reduce((entropy, count) => {
+    const probability = count / value.length;
+    return entropy - probability * Math.log2(probability);
+  }, 0);
+}
+
+function isStrongSecret(value) {
+  return typeof value === "string" &&
+    value.length >= 32 &&
+    new Set(value).size >= 16 &&
+    secretEntropy(value) >= 3.5 &&
+    !/development-only-not-for-production|replace-with|change-me|your-secret|example-secret/i.test(value);
+}
+
+if (!isStrongSecret(jwtSecret)) {
+  throw new Error("JWT_SECRET must be a unique random value of at least 32 characters. Generate one with: node -e \"console.log(require('node:crypto').randomBytes(48).toString('base64url'))\"");
+}
+if (process.env.OWNER_SETUP_TOKEN && (!isStrongSecret(process.env.OWNER_SETUP_TOKEN) || process.env.OWNER_SETUP_TOKEN === jwtSecret)) {
+  throw new Error("OWNER_SETUP_TOKEN must be a different unique random value of at least 32 characters.");
+}
+if (bakeryProxyToken && !isStrongSecret(bakeryProxyToken)) {
+  throw new Error("BAKERY_PROXY_TOKEN must be a unique random value of at least 32 characters.");
+}
+if (production && !process.env.CORS_ORIGIN) {
+  throw new Error("Set CORS_ORIGIN to the exact production storefront origin before starting in production.");
+}
+if (allowedOrigins.length === 0 || allowedOrigins.some((origin) => origin === "*" || new URL(origin).origin !== origin)) {
+  throw new Error("CORS_ORIGIN must contain exact origins without paths or wildcards.");
 }
 
 app.use(cors({ origin: allowedOrigins, credentials: true }));
 app.use(express.json({ limit: "1mb" }));
 app.use(cookieParser());
+if (bakeryProxyToken) {
+  app.set("trust proxy", true);
+  app.use("/api", (request, response, next) => {
+    if (request.path === "/health") return next();
+    const suppliedToken = request.get("X-Chanda-Proxy-Token") || "";
+    const suppliedBuffer = Buffer.from(suppliedToken);
+    const expectedBuffer = Buffer.from(bakeryProxyToken);
+    if (suppliedBuffer.length !== expectedBuffer.length || !timingSafeEqual(suppliedBuffer, expectedBuffer)) {
+      return response.status(403).json({ error: "This API is available through the bakery website only." });
+    }
+    next();
+  });
+}
 app.use((request, response, next) => {
-  if (["POST", "PUT", "PATCH", "DELETE"].includes(request.method) && request.headers.origin && !allowedOrigins.includes(request.headers.origin)) {
+  const writes = ["POST", "PUT", "PATCH", "DELETE"].includes(request.method);
+  if (writes && request.headers.origin && !allowedOriginSet.has(request.headers.origin)) {
     return response.status(403).json({ error: "This request origin is not allowed." });
+  }
+  if (!writes) {
+    if (!request.cookies?.chanda_csrf) {
+      response.cookie("chanda_csrf", randomBytes(32).toString("base64url"), {
+        httpOnly: false,
+        secure: production,
+        sameSite: "strict",
+        path: "/"
+      });
+    }
+    return next();
+  }
+  const csrfCookie = request.cookies?.chanda_csrf;
+  const csrfHeader = request.get("X-CSRF-Token");
+  if (typeof csrfCookie !== "string" || typeof csrfHeader !== "string" ||
+    !/^[A-Za-z0-9_-]{43}$/.test(csrfCookie) || !/^[A-Za-z0-9_-]{43}$/.test(csrfHeader) ||
+    !timingSafeEqual(Buffer.from(csrfCookie), Buffer.from(csrfHeader))) {
+    return response.status(403).json({ error: "This request could not be verified. Refresh the page and try again." });
   }
   next();
 });
+if (production) {
+  app.use((_request, response, next) => {
+    response.setHeader("X-Content-Type-Options", "nosniff");
+    response.setHeader("X-Frame-Options", "DENY");
+    response.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+    response.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+    response.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+    response.setHeader("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' https: data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'");
+    next();
+  });
+}
 
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -72,6 +151,20 @@ const setupLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: "Too many setup attempts. Please wait before trying again." }
+});
+const mfaLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 6,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: "Too many verification attempts. Please wait before trying again." }
+});
+const orderLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: "Too many order requests. Please wait before placing another order." }
 });
 
 const credentialsSchema = z.object({
@@ -140,10 +233,11 @@ const customerProfileSchema = z.object({
 });
 
 function createToken(user) {
-  return jwt.sign({ sub: user.id, role: user.role, name: user.name, email: user.email }, jwtSecret, { expiresIn: "12h" });
+  return jwt.sign({ sub: user.id }, jwtSecret, { expiresIn: "12h" });
 }
 
 function startSession(response, user) {
+  clearPreAuthCookies(response);
   response.cookie("chanda_session", createToken(user), {
     httpOnly: true,
     secure: production,
@@ -153,19 +247,66 @@ function startSession(response, user) {
   });
 }
 
+function clearPreAuthCookies(response) {
+  for (const name of ["chanda_mfa_setup", "chanda_mfa_challenge"]) {
+    response.clearCookie(name, { httpOnly: true, secure: production, sameSite: "strict", path: "/" });
+  }
+}
+
+function startPreAuth(response, user, flow) {
+  const cookieName = flow === "setup" ? "chanda_mfa_setup" : "chanda_mfa_challenge";
+  const maxAge = flow === "setup" ? 10 * 60 * 1000 : 5 * 60 * 1000;
+  clearPreAuthCookies(response);
+  response.clearCookie("chanda_session", { httpOnly: true, secure: production, sameSite: "strict", path: "/" });
+  response.cookie(cookieName, jwt.sign({ sub: user.id, purpose: flow }, jwtSecret, { expiresIn: flow === "setup" ? "10m" : "5m" }), {
+    httpOnly: true,
+    secure: production,
+    sameSite: "strict",
+    path: "/",
+    maxAge
+  });
+}
+
+function logRequestFailure(context, error) {
+  if (production) console.error(`${context} failed.`);
+  else console.error(`${context} failed:`, error);
+}
+
 function sessionToken(request) {
   return request.cookies?.chanda_session;
 }
 
+function getPreAuthUser(request, flow) {
+  const cookieName = flow === "setup" ? "chanda_mfa_setup" : "chanda_mfa_challenge";
+  let claims;
+  try {
+    claims = jwt.verify(request.cookies?.[cookieName] || "", jwtSecret);
+  } catch {
+    return null;
+  }
+  if (claims.purpose !== flow) return null;
+  const user = findUserById(Number(claims.sub));
+  if (!user || user.role !== "owner") return null;
+  if (flow === "setup" && user.mfa_enabled) return null;
+  if (flow === "challenge" && !user.mfa_enabled) return null;
+  return user;
+}
+
 function authenticatedSession(request, response, next) {
+  let claims;
   try {
     const token = sessionToken(request);
     if (!token) throw new Error("Missing session");
-    request.user = jwt.verify(token, jwtSecret);
-    next();
+    claims = jwt.verify(token, jwtSecret);
   } catch {
-    response.status(401).json({ error: "Please sign in to continue." });
+    return response.status(401).json({ error: "Please sign in to continue." });
   }
+  const user = findUserById(Number(claims.sub));
+  if (!user || (user.role === "owner" && !user.mfa_enabled)) {
+    return response.status(401).json({ error: "Please sign in to continue." });
+  }
+  request.user = { sub: user.id, role: user.role, name: user.name, email: user.email };
+  next();
 }
 
 function isSetupTokenValid(candidate, configured) {
@@ -186,14 +327,18 @@ function authenticatedAs(role) {
 function optionalCustomer(request, response, next) {
   const token = sessionToken(request);
   if (!token) return next();
+  let claims;
   try {
-    const user = jwt.verify(token, jwtSecret);
-    if (user.role !== "customer") throw new Error("Not a customer account");
-    request.customer = user;
-    next();
+    claims = jwt.verify(token, jwtSecret);
   } catch {
-    response.status(401).json({ error: "Please sign in with a customer account to place an account order." });
+    return response.status(401).json({ error: "Please sign in with a customer account to place an account order." });
   }
+  const user = findUserById(Number(claims.sub));
+  if (!user || user.role !== "customer") {
+    return response.status(401).json({ error: "Please sign in with a customer account to place an account order." });
+  }
+  request.customer = { sub: user.id, name: user.name, email: user.email, role: user.role };
+  next();
 }
 
 const requireOwner = authenticatedAs("owner");
@@ -212,11 +357,53 @@ app.get("/api/auth/status", (_request, response) => response.json({
   setupRequired: countOwners() === 0,
   ownerSetupConfigured: Boolean(process.env.OWNER_SETUP_TOKEN)
 }));
+app.get("/api/auth/mfa/pending", (request, response) => {
+  const setupUser = getPreAuthUser(request, "setup");
+  if (setupUser) return response.json({ mfaStep: "setup", user: { name: setupUser.name, email: setupUser.email } });
+  const challengeUser = getPreAuthUser(request, "challenge");
+  if (challengeUser) return response.json({ mfaStep: "verify", user: { name: challengeUser.name, email: challengeUser.email } });
+  response.json({ mfaStep: null });
+});
+app.get("/api/auth/mfa/enrollment", (request, response) => {
+  const user = getPreAuthUser(request, "setup");
+  if (!user) return response.status(401).json({ error: "Sign in again to set up owner verification." });
+  const enrolledUser = user.mfa_secret ? user : savePendingMfaSecret(user.id, generateTotpSecret());
+  if (!enrolledUser?.mfa_secret) return response.status(409).json({ error: "Unable to start owner verification. Please sign in again." });
+  response.json({
+    secret: enrolledUser.mfa_secret,
+    provisioningUri: totpProvisioningUri(enrolledUser.mfa_secret, user.email)
+  });
+});
+app.post("/api/auth/mfa/enable", mfaLimiter, (request, response) => {
+  const user = getPreAuthUser(request, "setup");
+  if (!user) return response.status(401).json({ error: "Sign in again to set up owner verification." });
+  const parsed = z.object({ code: z.string().regex(/^\d{6}$/) }).safeParse(request.body);
+  if (!parsed.success || !user.mfa_secret) return response.status(400).json({ error: "Enter the six-digit code from your authenticator app." });
+  const verifiedStep = verifyTotp(user.mfa_secret, parsed.data.code);
+  if (verifiedStep === null) return response.status(401).json({ error: "That verification code is incorrect or expired." });
+  const enabledUser = enableOwnerMfa(user.id, user.mfa_secret, verifiedStep);
+  if (!enabledUser) return response.status(409).json({ error: "Owner verification has already been enabled. Sign in again." });
+  startSession(response, enabledUser);
+  response.json({ user: { id: enabledUser.id, name: enabledUser.name, email: enabledUser.email, role: enabledUser.role } });
+});
+app.post("/api/auth/mfa/verify", mfaLimiter, (request, response) => {
+  const user = getPreAuthUser(request, "challenge");
+  if (!user) return response.status(401).json({ error: "Sign in again to verify your owner account." });
+  const parsed = z.object({ code: z.string().regex(/^\d{6}$/) }).safeParse(request.body);
+  if (!parsed.success || !user.mfa_secret) return response.status(400).json({ error: "Enter the six-digit code from your authenticator app." });
+  const verifiedStep = verifyTotp(user.mfa_secret, parsed.data.code, Date.now(), user.mfa_last_step);
+  if (verifiedStep === null || !consumeOwnerMfaStep(user.id, verifiedStep)) {
+    return response.status(401).json({ error: "That verification code is incorrect, expired, or already used." });
+  }
+  startSession(response, user);
+  response.json({ user: { id: user.id, name: user.name, email: user.email, role: user.role } });
+});
 app.get("/api/auth/me", authenticatedSession, (request, response) => response.json({
   user: { id: request.user.sub, name: request.user.name, email: request.user.email, role: request.user.role }
 }));
 app.post("/api/auth/logout", (_request, response) => {
   response.clearCookie("chanda_session", { httpOnly: true, secure: production, sameSite: "strict", path: "/" });
+  clearPreAuthCookies(response);
   response.status(204).end();
 });
 
@@ -231,10 +418,10 @@ app.post("/api/auth/setup", setupLimiter, async (request, response) => {
     const passwordHash = await bcrypt.hash(parsed.data.password, 12);
     if (countOwners() > 0) return response.status(409).json({ error: "Owner setup has already been completed." });
     const user = createUser({ ...parsed.data, passwordHash, role: "owner" });
-    startSession(response, user);
-    response.status(201).json({ user });
+    startPreAuth(response, user, "setup");
+    response.status(201).json({ user, mfaStep: "setup" });
   } catch (error) {
-    console.error("Owner setup failed:", error);
+    logRequestFailure("Owner setup", error);
     response.status(500).json({ error: "Unable to complete owner setup." });
   }
 });
@@ -250,7 +437,7 @@ app.post("/api/auth/register", authLimiter, async (request, response) => {
     startSession(response, user);
     response.status(201).json({ user });
   } catch (error) {
-    console.error("Customer registration failed:", error);
+    logRequestFailure("Customer registration", error);
     response.status(500).json({ error: "We couldn't create your account just now. Please try again." });
   }
 });
@@ -261,6 +448,16 @@ app.post("/api/auth/login", authLimiter, async (request, response) => {
   const user = findUserByEmail(parsed.data.email);
   if (!user || !(await bcrypt.compare(parsed.data.password, user.password_hash))) {
     return response.status(401).json({ error: "Email or password is incorrect." });
+  }
+  const currentUser = findUserById(user.id);
+  if (currentUser.role === "owner") {
+    const flow = currentUser.mfa_enabled ? "challenge" : "setup";
+    startPreAuth(response, currentUser, flow);
+    response.json({
+      user: { id: currentUser.id, name: currentUser.name, email: currentUser.email, role: currentUser.role },
+      mfaStep: flow === "challenge" ? "verify" : "setup"
+    });
+    return;
   }
   startSession(response, user);
   response.json({ user: { id: user.id, name: user.name, email: user.email, role: user.role } });
@@ -281,12 +478,12 @@ app.post("/api/customer/owner-application", requireCustomer, (request, response)
   try {
     response.status(201).json(createOwnerApplication({ userId: request.user.sub, ...parsed.data }));
   } catch (error) {
-    console.error("Owner application failed:", error);
+    logRequestFailure("Owner application", error);
     response.status(500).json({ error: "We couldn't send your application just now. Please try again." });
   }
 });
 
-app.post("/api/orders", optionalCustomer, (request, response) => {
+app.post("/api/orders", orderLimiter, optionalCustomer, (request, response) => {
   const parsed = orderSchema.safeParse(request.body);
   if (!parsed.success) return response.status(400).json({ error: "Check the customer details and order items, then try again." });
   if (parsed.data.fulfillment === "delivery" && !parsed.data.customer.address) {
@@ -388,6 +585,6 @@ if (production) {
   app.use(express.static(clientDirectory));
   app.get(/^(?!\/api\/).*/, (_request, response) => response.sendFile(indexFile));
 }
-app.listen(port, () => {
+app.listen(port, "0.0.0.0", () => {
   console.log(`Chanda Bakery API listening on http://localhost:${port}`);
 });

@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import initSqlJs from "sql.js";
+import { generateTotpSecret, totpAtStep } from "./totp.js";
 
 const temporaryDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "chanda-crm-"));
 const freshDatabasePath = path.join(temporaryDirectory, "fresh.sqlite");
@@ -40,6 +41,22 @@ test("fresh database seeds safe operational defaults and preserves existing stor
     deliveryZones: []
   });
   assert.equal(database.listProducts().length, 25);
+});
+
+test("owner MFA enrollment is role-bound and prevents reusing verified time steps", () => {
+  const owner = database.createUser({ name: "Bakery Owner", email: "owner-mfa@example.com", passwordHash: "test-hash", role: "owner" });
+  const secret = generateTotpSecret();
+  assert.equal(database.savePendingMfaSecret(owner.id, secret).mfa_secret, secret);
+  const setupStep = 1000;
+  const enabledOwner = database.enableOwnerMfa(owner.id, secret, setupStep);
+  assert.equal(enabledOwner.mfa_enabled, 1);
+  assert.equal(database.consumeOwnerMfaStep(owner.id, setupStep), false);
+  assert.equal(database.consumeOwnerMfaStep(owner.id, setupStep + 1), true);
+  assert.equal(database.consumeOwnerMfaStep(owner.id, setupStep + 1), false);
+  assert.ok(totpAtStep(secret, setupStep + 1));
+
+  const customer = database.createUser({ name: "Bakery Customer", email: "customer-mfa@example.com", passwordHash: "test-hash" });
+  assert.equal(database.savePendingMfaSecret(customer.id, secret).mfa_secret, null);
 });
 
 test("order rules reject unconfigured delivery and enforce zones, lead time and daily capacity", () => {
