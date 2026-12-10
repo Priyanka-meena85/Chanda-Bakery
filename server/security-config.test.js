@@ -148,3 +148,157 @@ test("production server normalizes trailing slash in CORS_ORIGIN and passes heal
     fs.rmSync(tempDir, { recursive: true, force: true });
   }
 });
+
+test("owner, staff, and customer sign up individually and log in with their own credentials", async () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "chanda-roles-auth-"));
+  const port = 5400 + Math.floor(Math.random() * 400);
+  const jwtSecret = "A9kLmP2qRtV7xYz3BcDfGhJkMnPqRsTvWxYz123456";
+  const env = {
+    ...process.env,
+    PORT: String(port),
+    NODE_ENV: "development",
+    DATABASE_PATH: path.join(tempDir, "roles.sqlite"),
+    JWT_SECRET: jwtSecret,
+    CORS_ORIGIN: "http://localhost:5173"
+  };
+  delete env.BAKERY_PROXY_TOKEN;
+  delete env.OWNER_SETUP_TOKEN;
+
+  const child = spawn(process.execPath, [path.join(process.cwd(), "server", "index.js")], {
+    cwd: isolatedCwd,
+    env,
+    stdio: ["ignore", "pipe", "pipe"]
+  });
+
+  let stdout = "";
+  let stderr = "";
+  child.stdout.on("data", (chunk) => { stdout += chunk.toString(); });
+  child.stderr.on("data", (chunk) => { stderr += chunk.toString(); });
+
+  const cookieJar = (cookies = {}) => ({
+    absorb(res) {
+      for (const line of res.headers.getSetCookie()) {
+        const [pair] = line.split(";");
+        const eq = pair.indexOf("=");
+        const name = pair.slice(0, eq);
+        const value = pair.slice(eq + 1);
+        if (value) cookies[name] = value;
+        else delete cookies[name];
+      }
+    },
+    header() {
+      return Object.entries(cookies).map(([k, v]) => `${k}=${v}`).join("; ");
+    },
+    csrf() {
+      return cookies.chanda_csrf || "";
+    }
+  });
+
+  try {
+    await new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error(`Server did not start: ${stderr}`)), 10000);
+      child.stdout.on("data", () => {
+        if (stdout.includes("listening on")) {
+          clearTimeout(timeout);
+          resolve();
+        }
+      });
+      child.on("exit", (code) => {
+        clearTimeout(timeout);
+        reject(new Error(`Server exited early (${code}): ${stderr}`));
+      });
+    });
+
+    const base = `http://127.0.0.1:${port}`;
+    const ownerJar = cookieJar();
+    const csrfRes = await fetch(`${base}/api/auth/status`);
+    ownerJar.absorb(csrfRes);
+    assert.deepEqual(await csrfRes.json(), { setupRequired: true });
+
+    const ownerSignup = await fetch(`${base}/api/auth/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: ownerJar.header(), "X-CSRF-Token": ownerJar.csrf() },
+      body: JSON.stringify({ name: "Priya Owner", email: "owner@bakery.test", password: "OwnerPassword1", role: "owner" })
+    });
+    assert.equal(ownerSignup.status, 201);
+    const ownerSignupData = await ownerSignup.json();
+    assert.equal(ownerSignupData.pendingApproval, false);
+    assert.equal(ownerSignupData.user.role, "owner");
+
+    const ownerLogin = await fetch(`${base}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: ownerJar.header(), "X-CSRF-Token": ownerJar.csrf() },
+      body: JSON.stringify({ email: "owner@bakery.test", password: "OwnerPassword1" })
+    });
+    ownerJar.absorb(ownerLogin);
+    assert.equal(ownerLogin.status, 200);
+    assert.equal((await ownerLogin.json()).user.role, "owner");
+
+    const staffJar = cookieJar();
+    staffJar.absorb(await fetch(`${base}/api/auth/status`));
+    const staffSignup = await fetch(`${base}/api/auth/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: staffJar.header(), "X-CSRF-Token": staffJar.csrf() },
+      body: JSON.stringify({ name: "Riya Staff", email: "staff@bakery.test", password: "StaffPassword1", role: "staff" })
+    });
+    assert.equal(staffSignup.status, 201);
+    const staffSignupData = await staffSignup.json();
+    assert.equal(staffSignupData.pendingApproval, true);
+    assert.equal(staffSignupData.user.role, "staff");
+
+    const staffPendingLogin = await fetch(`${base}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: staffJar.header(), "X-CSRF-Token": staffJar.csrf() },
+      body: JSON.stringify({ email: "staff@bakery.test", password: "StaffPassword1" })
+    });
+    assert.equal(staffPendingLogin.status, 403);
+
+    const teamListRes = await fetch(`${base}/api/admin/team-requests`, { headers: { Cookie: ownerJar.header() } });
+    assert.equal(teamListRes.status, 200);
+    const pendingList = await teamListRes.json();
+    assert.equal(pendingList.length, 1);
+    assert.equal(pendingList[0].email, "staff@bakery.test");
+
+    const approveRes = await fetch(`${base}/api/admin/team-requests/${pendingList[0].id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Cookie: ownerJar.header(), "X-CSRF-Token": ownerJar.csrf() },
+      body: JSON.stringify({ decision: "approved" })
+    });
+    assert.equal(approveRes.status, 200);
+
+    const staffLogin = await fetch(`${base}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: staffJar.header(), "X-CSRF-Token": staffJar.csrf() },
+      body: JSON.stringify({ email: "staff@bakery.test", password: "StaffPassword1" })
+    });
+    staffJar.absorb(staffLogin);
+    assert.equal(staffLogin.status, 200);
+    assert.equal((await staffLogin.json()).user.role, "staff");
+
+    const staffOrdersRes = await fetch(`${base}/api/admin/orders`, { headers: { Cookie: staffJar.header() } });
+    assert.equal(staffOrdersRes.status, 200);
+    const staffOwnerOnlyRes = await fetch(`${base}/api/admin/team-requests`, { headers: { Cookie: staffJar.header() } });
+    assert.equal(staffOwnerOnlyRes.status, 403);
+
+    const custJar = cookieJar();
+    custJar.absorb(await fetch(`${base}/api/auth/status`));
+    const custSignup = await fetch(`${base}/api/auth/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: custJar.header(), "X-CSRF-Token": custJar.csrf() },
+      body: JSON.stringify({ name: "Asha Customer", email: "asha@bakery.test", password: "CustomerPass1" })
+    });
+    assert.equal(custSignup.status, 201);
+    const custLogin = await fetch(`${base}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: custJar.header(), "X-CSRF-Token": custJar.csrf() },
+      body: JSON.stringify({ email: "asha@bakery.test", password: "CustomerPass1" })
+    });
+    custJar.absorb(custLogin);
+    assert.equal(custLogin.status, 200);
+    assert.equal((await custLogin.json()).user.role, "customer");
+    assert.equal((await fetch(`${base}/api/admin/orders`, { headers: { Cookie: custJar.header() } })).status, 403);
+  } finally {
+    child.kill();
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});

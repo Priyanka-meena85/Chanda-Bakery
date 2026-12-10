@@ -114,6 +114,7 @@ export async function initializeDatabase() {
       email TEXT NOT NULL UNIQUE,
       password_hash TEXT NOT NULL,
       role TEXT NOT NULL DEFAULT 'customer',
+      approval_status TEXT NOT NULL DEFAULT 'approved',
       created_at TEXT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS customers (
@@ -182,6 +183,7 @@ export async function initializeDatabase() {
   `);
   const userColumns = rows("PRAGMA table_info(users)").map((column) => column.name);
   const userMigrations = {
+    approval_status: "TEXT NOT NULL DEFAULT 'approved'",
     mfa_secret: "TEXT",
     mfa_enabled: "INTEGER NOT NULL DEFAULT 0",
     mfa_last_step: "INTEGER NOT NULL DEFAULT -1"
@@ -578,16 +580,16 @@ export function getAnalytics(days = 30) {
 }
 
 export function countOwners() {
-  return row("SELECT COUNT(*) AS count FROM users WHERE role = 'owner'").count;
+  return row("SELECT COUNT(*) AS count FROM users WHERE role = 'owner' AND approval_status = 'approved'").count;
 }
 
-export function createUser({ name, email, passwordHash, role = "customer" }) {
+export function createUser({ name, email, passwordHash, role = "customer", approvalStatus = "approved" }) {
   const id = run(
-    "INSERT INTO users (name, email, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?)",
-    [name, email.toLowerCase(), passwordHash, role, new Date().toISOString()]
+    "INSERT INTO users (name, email, password_hash, role, approval_status, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+    [name, email.toLowerCase(), passwordHash, role, approvalStatus, new Date().toISOString()]
   );
   persist();
-  return row("SELECT id, name, email, role FROM users WHERE id = ?", [id]);
+  return row("SELECT id, name, email, role, approval_status FROM users WHERE id = ?", [id]);
 }
 
 export function findUserByEmail(email) {
@@ -595,7 +597,27 @@ export function findUserByEmail(email) {
 }
 
 export function findUserById(id) {
-  return row("SELECT id, name, email, role, mfa_secret, mfa_enabled, mfa_last_step FROM users WHERE id = ?", [id]);
+  return row("SELECT id, name, email, role, approval_status, mfa_secret, mfa_enabled, mfa_last_step FROM users WHERE id = ?", [id]);
+}
+
+export function listPendingTeamUsers() {
+  return rows(
+    `SELECT id, name, email, role, approval_status, created_at
+     FROM users
+     WHERE role IN ('owner', 'staff') AND approval_status = 'pending'
+     ORDER BY created_at ASC, id ASC`
+  );
+}
+
+export function reviewPendingTeamUser(id, decision) {
+  database.run(
+    `UPDATE users SET approval_status = ?
+     WHERE id = ? AND role IN ('owner', 'staff') AND approval_status = 'pending'`,
+    [decision, id]
+  );
+  if (database.getRowsModified() === 0) return null;
+  persist();
+  return row("SELECT id, name, email, role, approval_status, created_at FROM users WHERE id = ?", [id]);
 }
 
 export function savePendingMfaSecret(userId, secret) {

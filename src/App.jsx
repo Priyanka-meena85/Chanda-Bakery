@@ -427,10 +427,21 @@ function CustomerAccount() {
     event.preventDefault();
     setBusy(true);
     setError("");
+    setNotice("");
     try {
-      const response = await api(registerMode ? "/api/auth/register" : "/api/auth/login", {
+      if (registerMode) {
+        await api("/api/auth/register", {
+          method: "POST",
+          body: JSON.stringify({ ...form, role: "customer" })
+        });
+        setRegisterMode(false);
+        setForm((current) => ({ ...current, password: "" }));
+        setNotice("Account created! Sign in with your email and password.");
+        return;
+      }
+      const response = await api("/api/auth/login", {
         method: "POST",
-        body: JSON.stringify(form)
+        body: JSON.stringify({ email: form.email, password: form.password })
       });
       if (response.user.role !== "customer") {
         setOwnerSession(true);
@@ -440,7 +451,7 @@ function CustomerAccount() {
       }
       setUser(response.user);
       setAuthenticated(true);
-      setNotice(registerMode ? "Lovely to have you with us." : "Welcome back.");
+      setNotice("Welcome back.");
     } catch (requestError) {
       setError(requestError.message);
     } finally {
@@ -484,20 +495,21 @@ function CustomerAccount() {
 
   return <div className="account-page">
     <header className="account-header"><Brand /><a href="/" className="back-to-store"><ArrowLeft size={15} /> Back to the bakery</a></header>
-    {ownerSession ? <div className="account-card account-owner-redirect"><div className="auth-symbol"><ShieldCheck size={20} /></div><span className="eyebrow">{ownerMfaStep ? "OWNER VERIFICATION REQUIRED" : "YOUR OWNER ACCESS IS READY"}</span><h1>{ownerMfaStep ? "One more step." : "Welcome to the bakery team."}</h1><p>{ownerMfaStep ? "Your password is confirmed. Continue to the bakery workspace to set up or verify your authenticator code." : "You're signed in with an owner account. Head to the bakery workspace to manage orders and applications."}</p><a className="button button-primary button-full" href="/admin">{ownerMfaStep ? "Continue owner verification" : "Open bakery workspace"} <ArrowRight size={15} /></a><button className="account-mode-toggle" onClick={signOut}>Sign out</button></div> : !authenticated ? <div className="account-card">
+    {ownerSession ? <div className="account-card account-owner-redirect"><div className="auth-symbol"><ShieldCheck size={20} /></div><span className="eyebrow">{ownerMfaStep ? "OWNER VERIFICATION REQUIRED" : "TEAM ACCESS READY"}</span><h1>{ownerMfaStep ? "One more step." : "Welcome to the bakery team."}</h1><p>{ownerMfaStep ? "Your password is confirmed. Continue to the bakery workspace to verify your authenticator code." : `You're signed in with a ${user?.role || "team"} account. Head to the bakery workspace to manage orders.`}</p><a className="button button-primary button-full" href="/admin">{ownerMfaStep ? "Continue verification" : "Open bakery workspace"} <ArrowRight size={15} /></a><button className="account-mode-toggle" onClick={signOut}>Sign out</button></div> : !authenticated ? <div className="account-card">
       <div className="auth-symbol"><UserRound size={20} /></div>
-      <span className="eyebrow">{registerMode ? "A LITTLE MORE PERSONAL" : "GOOD TO SEE YOU AGAIN"}</span>
+      <span className="eyebrow">{registerMode ? "CREATE YOUR ACCOUNT" : "GOOD TO SEE YOU AGAIN"}</span>
       <h1>{registerMode ? "Make yourself at home." : "Welcome back."}</h1>
-      <p>{registerMode ? "Create an account to keep your bakery orders together." : "Sign in to see your orders and account details."}</p>
+      <p>{registerMode ? "Sign up with your email and your own password, then log in anytime." : "Sign in with your email and password to see your orders."}</p>
+      {notice && <div className="account-notice"><Check size={15} />{notice}</div>}
       <form onSubmit={submitAccount}>
         {registerMode && <label>Your name<input autoComplete="name" required minLength="2" maxLength="80" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="What should we call you?" /></label>}
-        <label>Email<input autoComplete="email" type="email" required maxLength="254" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder="you@example.com" /></label>
-        <label>Password<input autoComplete={registerMode ? "new-password" : "current-password"} type="password" required minLength={registerMode ? "10" : "1"} maxLength="128" value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} placeholder={registerMode ? "At least 10 characters" : "Your password"} /></label>
+        <label>Email (Login ID)<input autoComplete="email" type="email" required maxLength="254" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder="you@example.com" /></label>
+        <label>Password<input autoComplete={registerMode ? "new-password" : "current-password"} type="password" required minLength={registerMode ? "8" : "1"} maxLength="128" value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} placeholder={registerMode ? "At least 8 characters" : "Your password"} /></label>
         {error && <div className="form-error" role="alert">{error}</div>}
-        <button className="button button-primary button-full" disabled={busy}>{busy ? "One moment…" : registerMode ? "Create my account" : "Sign in"} <ArrowRight size={15} /></button>
+        <button className="button button-primary button-full" disabled={busy}>{busy ? "One moment…" : registerMode ? "Sign up" : "Sign in"} <ArrowRight size={15} /></button>
       </form>
-      <button className="account-mode-toggle" onClick={() => { setRegisterMode((current) => !current); setError(""); }}>{registerMode ? "Already have an account? Sign in" : "New to Chanda Bakery? Create an account"}</button>
-      <p className="account-owner-note"><ShieldCheck size={14} /> Bakery owner? Use the secure <a href="/admin">Bakery team sign-in</a>.</p>
+      <button className="account-mode-toggle" onClick={() => { setRegisterMode((current) => !current); setError(""); setNotice(""); }}>{registerMode ? "Already signed up? Sign in" : "New to Chanda Bakery? Sign up"}</button>
+      <p className="account-owner-note"><ShieldCheck size={14} /> Owner or staff? Use the <a href="/admin">Bakery team portal</a>.</p>
     </div> : <main className="account-content">
       <div className="account-welcome"><div><span className="eyebrow">YOUR CHANDA BAKERY ACCOUNT</span><h1>Lovely to see you, {user?.name?.split(" ")[0] || "there"}.</h1><p>Your celebrations and bakery orders, all together.</p></div><button className="account-signout" onClick={signOut}>Sign out</button></div>
       {notice && <div className="account-notice"><Check size={15} />{notice}</div>}
@@ -581,10 +593,12 @@ function OrderConfirmation({ order, onClose }) {
 
 function Admin({ products }) {
   const [authenticated, setAuthenticated] = useState(false);
+  const [currentUser, setCurrentUser] = useState(null);
   const [setupRequired, setSetupRequired] = useState(false);
-  const [ownerSetupConfigured, setOwnerSetupConfigured] = useState(false);
+  const [authMode, setAuthMode] = useState("login");
   const [authLoading, setAuthLoading] = useState(true);
   const [authError, setAuthError] = useState("");
+  const [authNotice, setAuthNotice] = useState("");
   const [mfaStep, setMfaStep] = useState(null);
   const [mfaEnrollment, setMfaEnrollment] = useState(null);
   const [mfaCode, setMfaCode] = useState("");
@@ -592,6 +606,7 @@ function Admin({ products }) {
   const [view, setView] = useState("overview");
   const [orders, setOrders] = useState([]);
   const [applications, setApplications] = useState([]);
+  const [teamRequests, setTeamRequests] = useState([]);
   const [stats, setStats] = useState(null);
   const [analytics, setAnalytics] = useState(null);
   const [adminProducts, setAdminProducts] = useState([]);
@@ -599,7 +614,7 @@ function Admin({ products }) {
   const [error, setError] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [message, setMessage] = useState("");
-  const [authForm, setAuthForm] = useState({ name: "", email: "", password: "", setupToken: "" });
+  const [authForm, setAuthForm] = useState({ name: "", email: "", password: "", role: "staff" });
 
   useEffect(() => {
     let active = true;
@@ -613,10 +628,17 @@ function Admin({ products }) {
     ]).then(([status, pendingMfa, session]) => {
       if (!active) return;
       setSetupRequired(status.setupRequired);
-      setOwnerSetupConfigured(status.ownerSetupConfigured);
+      if (status.setupRequired) {
+        setAuthMode("signup");
+        setAuthForm((current) => ({ ...current, role: "owner" }));
+      }
       setMfaStep(pendingMfa.mfaStep);
-      if (session?.user.role === "owner") setAuthenticated(true);
-      else if (session?.user) setAuthError("This is a customer account. Sign in with a bakery owner account.");
+      if (session?.user && ["owner", "staff"].includes(session.user.role)) {
+        setCurrentUser(session.user);
+        setAuthenticated(true);
+      } else if (session?.user) {
+        setAuthError("This is a customer account. Sign in with an owner or staff account.");
+      }
     }).catch((err) => {
       if (active) setAuthError(err.message);
     }).finally(() => {
@@ -637,48 +659,81 @@ function Admin({ products }) {
     });
     return () => { active = false; };
   }, [mfaStep]);
+  const isOwner = currentUser?.role === "owner";
   const refresh = useCallback(async () => {
-    if (!authenticated) return;
+    if (!authenticated || !currentUser) return;
     setLoading(true);
     setError("");
     try {
-      const [orderData, statsData, applicationData, analyticsData, productData] = await Promise.all([
+      const baseRequests = [
         api("/api/admin/orders"),
         api("/api/admin/stats"),
-        api("/api/admin/owner-applications"),
-        api("/api/admin/analytics?days=30"),
         api("/api/admin/products")
-      ]);
+      ];
+      if (currentUser.role === "owner") {
+        baseRequests.push(
+          api("/api/admin/owner-applications"),
+          api("/api/admin/team-requests"),
+          api("/api/admin/analytics?days=30")
+        );
+      }
+      const [orderData, statsData, productData, applicationData = [], teamData = [], analyticsData = null] = await Promise.all(baseRequests);
       setOrders(orderData);
       setStats(statsData);
-      setApplications(applicationData);
-      setAnalytics(analyticsData);
       setAdminProducts(productData);
+      setApplications(applicationData);
+      setTeamRequests(teamData);
+      setAnalytics(analyticsData);
     } catch (err) {
       setError(err.message);
-      if (err.message.includes("sign in") || err.message.includes("owner accounts")) setAuthenticated(false);
+      if (err.message.includes("sign in") || err.message.includes("owner") || err.message.includes("staff")) setAuthenticated(false);
     } finally {
       setLoading(false);
     }
-  }, [authenticated]);
+  }, [authenticated, currentUser]);
   useEffect(() => { refresh(); }, [refresh]);
 
   const authenticate = async (event) => {
     event.preventDefault();
     setAuthError("");
+    setAuthNotice("");
     setAuthBusy(true);
     try {
-      const data = await api(setupRequired ? "/api/auth/setup" : "/api/auth/login", { method: "POST", body: JSON.stringify(authForm) });
-      if (data.user.role !== "owner") {
+      if (authMode === "signup") {
+        const created = await api("/api/auth/register", {
+          method: "POST",
+          body: JSON.stringify({
+            name: authForm.name,
+            email: authForm.email,
+            password: authForm.password,
+            role: authForm.role
+          })
+        });
+        if (!created.pendingApproval && created.user?.role === "owner") {
+          setSetupRequired(false);
+        }
+        setAuthMode("login");
+        setAuthForm((current) => ({ ...current, password: "" }));
+        setAuthNotice(created.pendingApproval
+          ? `Your ${authForm.role} account was created with your password. An existing owner must approve access before your first sign-in.`
+          : "Account created! Sign in with your email and password.");
+        return;
+      }
+      const data = await api("/api/auth/login", {
+        method: "POST",
+        body: JSON.stringify({ email: authForm.email, password: authForm.password })
+      });
+      if (!["owner", "staff"].includes(data.user.role)) {
         await api("/api/auth/logout", { method: "POST" });
-        setAuthError("This is a customer account. Bakery owner access requires approval.");
+        setAuthError("This is a customer account. Use My account or sign up as staff/owner.");
         return;
       }
       if (data.mfaStep) {
         setMfaStep(data.mfaStep);
-        setAuthForm((current) => ({ ...current, password: "", setupToken: "" }));
+        setAuthForm((current) => ({ ...current, password: "" }));
         return;
       }
+      setCurrentUser(data.user);
       setAuthenticated(true);
     } catch (err) { setAuthError(err.message); }
     finally { setAuthBusy(false); }
@@ -689,9 +744,10 @@ function Admin({ products }) {
     setAuthBusy(true);
     try {
       const endpoint = mfaStep === "setup" ? "/api/auth/mfa/enable" : "/api/auth/mfa/verify";
-      await api(endpoint, { method: "POST", body: JSON.stringify({ code: mfaCode }) });
+      const data = await api(endpoint, { method: "POST", body: JSON.stringify({ code: mfaCode }) });
       setMfaStep(null);
       setMfaCode("");
+      setCurrentUser(data.user);
       setAuthenticated(true);
     } catch (err) { setAuthError(err.message); }
     finally { setAuthBusy(false); }
@@ -719,37 +775,65 @@ function Admin({ products }) {
       setError(requestError.message);
     }
   };
+  const reviewTeamRequest = async (member, decision) => {
+    setError("");
+    try {
+      await api(`/api/admin/team-requests/${member.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ decision })
+      });
+      await refresh();
+      setMessage(decision === "approved" ? `${member.name} can now sign in as ${member.role}.` : "Team request declined.");
+      window.setTimeout(() => setMessage(""), 2600);
+    } catch (requestError) {
+      setError(requestError.message);
+    }
+  };
   const logout = async () => {
     try {
       await api("/api/auth/logout", { method: "POST" });
       setAuthenticated(false);
+      setCurrentUser(null);
       setOrders([]);
       setStats(null);
       setApplications([]);
+      setTeamRequests([]);
       setAnalytics(null);
       setAdminProducts([]);
+      setView("overview");
     } catch (requestError) {
       setError(requestError.message);
     }
   };
   if (authLoading) return <div className="admin-loading"><span className="loader" />Opening the bakery...</div>;
-  if (!authenticated) return <OwnerAuth setupRequired={setupRequired} ownerSetupConfigured={ownerSetupConfigured} form={authForm} setForm={setAuthForm} onSubmit={authenticate} error={authError} mfaStep={mfaStep} enrollment={mfaEnrollment} code={mfaCode} setCode={setMfaCode} onMfaSubmit={verifyOwnerMfa} busy={authBusy} />;
+  if (!authenticated) return <TeamAuth setupRequired={setupRequired} mode={authMode} setMode={(nextMode) => { setAuthMode(nextMode); setAuthError(""); }} form={authForm} setForm={setAuthForm} onSubmit={authenticate} error={authError} notice={authNotice} mfaStep={mfaStep} enrollment={mfaEnrollment} code={mfaCode} setCode={setMfaCode} onMfaSubmit={verifyOwnerMfa} busy={authBusy} />;
 
   const filteredOrders = orders.filter((order) => statusFilter === "all" || order.status === statusFilter);
+  const pendingAccessCount = teamRequests.length + applications.length;
+  const navItems = [
+    ["overview", "Overview", Store],
+    ...(isOwner ? [["analytics", "Analytics", BarChart3]] : []),
+    ["orders", "Orders", PackageCheck],
+    ["customers", "Customers", Users],
+    ["pos", "Counter sale", CreditCard],
+    ...(isOwner ? [["applications", "Team access", ShieldCheck]] : []),
+    ["menu", "Menu & prices", CakeSlice],
+    ...(isOwner ? [["settings", "Order settings", Settings2]] : [])
+  ];
   return <div className="admin-shell">
-    <aside className="admin-sidebar"><Brand /><div className="admin-side-label">WORKSPACE</div><nav className="admin-nav">{[["overview", "Overview", Store], ["analytics", "Analytics", BarChart3], ["orders", "Orders", PackageCheck], ["customers", "Customers", Users], ["pos", "Counter sale", CreditCard], ["applications", "Access requests", ShieldCheck], ["menu", "Menu & prices", CakeSlice], ["settings", "Order settings", Settings2]].map(([key, label, Icon]) => <button key={key} title={label} aria-label={label} className={view === key ? "admin-nav-item selected" : "admin-nav-item"} onClick={() => setView(key)}><Icon size={17} />{label}{key === "orders" && orders.filter((order) => !["completed", "cancelled"].includes(order.status)).length > 0 && <span className="nav-count">{orders.filter((order) => !["completed", "cancelled"].includes(order.status)).length}</span>}{key === "applications" && applications.length > 0 && <span className="nav-count">{applications.length}</span>}</button>)}</nav><div className="sidebar-bottom"><div className="online-indicator"><span /> Bakery workspace ready</div><button className="signout-button" onClick={logout}><DoorOpen size={16} /> Sign out</button></div></aside>
-    <main className="admin-main"><header className="admin-topbar"><div><a href="/" className="back-to-store"><ArrowLeft size={15} /> Customer storefront</a><span className="topbar-divider">/</span><span>Bakery workspace</span></div><div className="admin-user"><span className="user-avatar">C</span><span><strong>Chanda Bakery</strong><small>Owner account</small></span><ChevronDown size={15} /></div></header>
+    <aside className="admin-sidebar"><Brand /><div className="admin-side-label">WORKSPACE</div><nav className="admin-nav">{navItems.map(([key, label, Icon]) => <button key={key} title={label} aria-label={label} className={view === key ? "admin-nav-item selected" : "admin-nav-item"} onClick={() => setView(key)}><Icon size={17} />{label}{key === "orders" && orders.filter((order) => !["completed", "cancelled"].includes(order.status)).length > 0 && <span className="nav-count">{orders.filter((order) => !["completed", "cancelled"].includes(order.status)).length}</span>}{key === "applications" && pendingAccessCount > 0 && <span className="nav-count">{pendingAccessCount}</span>}</button>)}</nav><div className="sidebar-bottom"><div className="online-indicator"><span /> Bakery workspace ready</div><button className="signout-button" onClick={logout}><DoorOpen size={16} /> Sign out</button></div></aside>
+    <main className="admin-main"><header className="admin-topbar"><div><a href="/" className="back-to-store"><ArrowLeft size={15} /> Customer storefront</a><span className="topbar-divider">/</span><span>Bakery workspace</span></div><div className="admin-user"><span className="user-avatar">{(currentUser?.name || "C").slice(0, 1).toUpperCase()}</span><span><strong>{currentUser?.name || "Chanda Bakery"}</strong><small>{isOwner ? "Owner account" : "Staff account"}</small></span><ChevronDown size={15} /></div></header>
       <div className="admin-content">
         {error && <div className="admin-error" role="alert">{error}<button onClick={() => setError("")}><X size={15} /></button></div>}
         {message && <div className="admin-toast"><Check size={15} />{message}</div>}
-        {view === "overview" && <Overview stats={stats} analytics={analytics} orders={orders} setView={setView} loading={loading} />}
-        {view === "analytics" && <AnalyticsView />}
+        {view === "overview" && <Overview stats={stats} analytics={analytics} orders={orders} setView={setView} loading={loading} isOwner={isOwner} />}
+        {view === "analytics" && isOwner && <AnalyticsView />}
         {view === "orders" && <OrdersView orders={filteredOrders} statusFilter={statusFilter} setStatusFilter={setStatusFilter} onAdvance={updateStatus} loading={loading} onRefresh={refresh} />}
         {view === "customers" && <CustomersView />}
         {view === "pos" && <PosView products={products} onCreated={async () => { await refresh(); setView("orders"); setMessage("Your counter order was added to the order board."); window.setTimeout(() => setMessage(""), 2600); }} />}
-        {view === "applications" && <OwnerApplicationsView applications={applications} onReview={reviewApplication} />}
-        {view === "menu" && <MenuView products={adminProducts} onProductsUpdated={setAdminProducts} />}
-        {view === "settings" && <OperationsSettingsView />}
+        {view === "applications" && isOwner && <TeamAccessView teamRequests={teamRequests} onReviewTeam={reviewTeamRequest} applications={applications} onReviewApplication={reviewApplication} />}
+        {view === "menu" && <MenuView products={adminProducts} onProductsUpdated={setAdminProducts} isOwner={isOwner} />}
+        {view === "settings" && isOwner && <OperationsSettingsView />}
       </div>
     </main>
   </div>;
@@ -929,21 +1013,25 @@ function OperationsSettingsView() {
   </>;
 }
 
-function OwnerAuth({ setupRequired, ownerSetupConfigured, form, setForm, onSubmit, error, mfaStep, enrollment, code, setCode, onMfaSubmit, busy }) {
+function TeamAuth({ setupRequired, mode, setMode, form, setForm, onSubmit, error, notice, mfaStep, enrollment, code, setCode, onMfaSubmit, busy }) {
   const set = (key, value) => setForm((current) => ({ ...current, [key]: value }));
+  const isSignup = mode === "signup";
   return <div className="auth-page">
     <div className="auth-brand"><Brand /></div>
     <div className="auth-card">
       <div className="auth-symbol">{mfaStep ? <ShieldCheck size={22} /> : <CakeSlice size={22} />}</div>
-      <span className="eyebrow">{mfaStep ? "OWNER ACCOUNT PROTECTION" : setupRequired ? "A FRESH START" : "GOOD TO SEE YOU"}</span>
-      <h1>{mfaStep === "setup" ? "Set up verification." : mfaStep === "verify" ? "One more quick check." : setupRequired ? "Set up your bakery." : "Welcome back."}</h1>
+      <span className="eyebrow">{mfaStep ? "OWNER ACCOUNT PROTECTION" : isSignup ? "TEAM SIGN UP" : "BAKERY TEAM SIGN IN"}</span>
+      <h1>{mfaStep === "setup" ? "Set up verification." : mfaStep === "verify" ? "One more quick check." : isSignup ? (setupRequired ? "Create owner account." : "Join the bakery team.") : "Welcome back."}</h1>
       <p>{mfaStep === "setup"
         ? "Add this account to an authenticator app using the setup key, then enter its six-digit code."
         : mfaStep === "verify"
           ? `Enter the current code from your authenticator app${form.email ? ` for ${form.email}` : ""}.`
-          : setupRequired
-            ? "Create your owner account with the one-time setup key configured by your server."
-            : "Sign in to see orders and keep the good things moving."}</p>
+          : isSignup
+            ? (setupRequired
+              ? "Sign up with your own email ID and password to create the first owner account — no setup key required."
+              : "Sign up with your own email ID and password. An owner will approve your team role before your first sign-in.")
+            : "Sign in individually with your own owner or staff email ID and password."}</p>
+      {notice && !mfaStep && <div className="account-notice"><Check size={15} />{notice}</div>}
       {mfaStep ? <form onSubmit={onMfaSubmit}>
         {mfaStep === "setup" && <div className="mfa-setup-key">
           <strong>Authenticator setup key</strong>
@@ -952,43 +1040,55 @@ function OwnerAuth({ setupRequired, ownerSetupConfigured, form, setForm, onSubmi
         </div>}
         <label>Six-digit verification code<input required inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength="6" value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="000000" /></label>
         {error && <div className="form-error" role="alert">{error}</div>}
-        <button disabled={busy || code.length !== 6 || (mfaStep === "setup" && !enrollment)} className="button button-primary button-full">{busy ? "Verifying…" : mfaStep === "setup" ? "Enable owner verification" : "Verify and continue"} <ArrowRight size={16} /></button>
+        <button disabled={busy || code.length !== 6 || (mfaStep === "setup" && !enrollment)} className="button button-primary button-full">{busy ? "Verifying…" : mfaStep === "setup" ? "Enable verification" : "Verify and continue"} <ArrowRight size={16} /></button>
       </form> : <form onSubmit={onSubmit}>
-        {setupRequired && <>
+        {isSignup && <>
+          <label>Account role
+            <select value={form.role} onChange={(event) => set("role", event.target.value)}>
+              <option value="owner">Owner{setupRequired ? " (first owner activates immediately)" : " (requires owner approval)"}</option>
+              <option value="staff">Staff (requires owner approval)</option>
+            </select>
+          </label>
           <label>Your name<input required minLength="2" maxLength="80" autoComplete="name" value={form.name} onChange={(event) => set("name", event.target.value)} placeholder="Your name" /></label>
-          <label>Email<input required type="email" autoComplete="email" value={form.email} onChange={(event) => set("email", event.target.value)} placeholder="owner@example.com" /></label>
-          <label>One-time setup key<input required type="password" autoComplete="off" value={form.setupToken} onChange={(event) => set("setupToken", event.target.value)} placeholder="From the server owner" /></label>
         </>}
-        {!setupRequired && <label>Email<input required type="email" autoComplete="email" value={form.email} onChange={(event) => set("email", event.target.value)} placeholder="owner@example.com" /></label>}
-        <label>Password<input required type="password" autoComplete={setupRequired ? "new-password" : "current-password"} minLength={setupRequired ? "10" : "1"} maxLength="128" value={form.password} onChange={(event) => set("password", event.target.value)} placeholder={setupRequired ? "At least 10 characters" : "Your password"} /></label>
-        {setupRequired && !ownerSetupConfigured && <div className="form-error">Owner setup isn't enabled yet. Add OWNER_SETUP_TOKEN to the server environment first.</div>}
+        <label>Email (Login ID)<input required type="email" autoComplete="email" maxLength="254" value={form.email} onChange={(event) => set("email", event.target.value)} placeholder="you@example.com" /></label>
+        <label>Password<input required type="password" autoComplete={isSignup ? "new-password" : "current-password"} minLength={isSignup ? "8" : "1"} maxLength="128" value={form.password} onChange={(event) => set("password", event.target.value)} placeholder={isSignup ? "At least 8 characters" : "Your password"} /></label>
         {error && <div className="form-error" role="alert">{error}</div>}
-        <button disabled={busy || (setupRequired && !ownerSetupConfigured)} className="button button-primary button-full">{busy ? "One moment…" : setupRequired ? "Create owner account" : "Sign in"} <ArrowRight size={16} /></button>
+        <button disabled={busy} className="button button-primary button-full">{busy ? "One moment…" : isSignup ? "Create my account" : "Sign in"} <ArrowRight size={16} /></button>
       </form>}
+      {!mfaStep && <button type="button" className="account-mode-toggle" onClick={() => setMode(isSignup ? "login" : "signup")}>{isSignup ? "Already signed up? Sign in" : "New owner or staff? Sign up"}</button>}
       <a className="auth-back" href="/">← Back to the bakery</a>
     </div>
     <span className="auth-footer">CHANDA BAKERY · MADE WITH LOVE</span>
   </div>;
 }
 
-function OwnerApplicationsView({ applications, onReview }) {
+function TeamAccessView({ teamRequests, onReviewTeam, applications, onReviewApplication }) {
+  const totalPending = teamRequests.length + applications.length;
   return <>
     <div className="admin-page-heading">
-      <div><span className="eyebrow">ACCESS IS ALWAYS REVIEWED</span><h1>Owner applications</h1><p>Customer accounts only become owner accounts after you approve them.</p></div>
-      <span className="menu-count">{applications.length} TO REVIEW</span>
+      <div><span className="eyebrow">INDIVIDUAL TEAM ACCOUNTS</span><h1>Team access</h1><p>Staff and owner sign-ups use their own email and password, and await your approval here.</p></div>
+      <span className="menu-count">{totalPending} TO REVIEW</span>
     </div>
-    {applications.length === 0 ? <div className="application-empty"><ShieldCheck size={26} /><strong>All caught up.</strong><span>There are no owner applications waiting for review.</span></div> : <div className="application-list">{applications.map((application) => <article className="application-card" key={application.id}>
-      <div className="application-card-heading"><div className="application-avatar">{application.name.slice(0, 1).toUpperCase()}</div><div><strong>{application.business_name}</strong><small>{application.name} · {application.email}</small></div><span className="status-pill status-new">Pending review</span></div>
-      <p>{application.message}</p>
-      <small className="application-date">Submitted {new Date(application.created_at).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" })}</small>
-      <div className="application-actions"><button className="button button-outline" onClick={() => onReview(application, "rejected")}>Decline</button><button className="button button-primary" onClick={() => onReview(application, "approved")}><Check size={15} /> Approve owner access</button></div>
-    </article>)}</div>}
+    {totalPending === 0 ? <div className="application-empty"><ShieldCheck size={26} /><strong>All caught up.</strong><span>There are no pending staff or owner requests right now.</span></div> : <div className="application-list">
+      {teamRequests.map((member) => <article className="application-card" key={`team-${member.id}`}>
+        <div className="application-card-heading"><div className="application-avatar">{member.name.slice(0, 1).toUpperCase()}</div><div><strong>{member.name}</strong><small>{member.email}</small></div><span className="status-pill status-new">{member.role === "owner" ? "Owner sign-up" : "Staff sign-up"}</span></div>
+        <small className="application-date">Signed up {new Date(member.created_at).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" })}</small>
+        <div className="application-actions"><button className="button button-outline" onClick={() => onReviewTeam(member, "rejected")}>Decline</button><button className="button button-primary" onClick={() => onReviewTeam(member, "approved")}><Check size={15} /> Approve {member.role}</button></div>
+      </article>)}
+      {applications.map((application) => <article className="application-card" key={`app-${application.id}`}>
+        <div className="application-card-heading"><div className="application-avatar">{application.name.slice(0, 1).toUpperCase()}</div><div><strong>{application.business_name}</strong><small>{application.name} · {application.email}</small></div><span className="status-pill status-new">Customer upgrade</span></div>
+        <p>{application.message}</p>
+        <small className="application-date">Submitted {new Date(application.created_at).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" })}</small>
+        <div className="application-actions"><button className="button button-outline" onClick={() => onReviewApplication(application, "rejected")}>Decline</button><button className="button button-primary" onClick={() => onReviewApplication(application, "approved")}><Check size={15} /> Approve owner access</button></div>
+      </article>)}
+    </div>}
   </>;
 }
 
-function Overview({ stats, analytics, orders, setView, loading }) {
+function Overview({ stats, analytics, orders, setView, loading, isOwner }) {
   const recentOrders = orders.slice(0, 5);
-  return <><div className="admin-page-heading"><div><span className="eyebrow">YOUR LITTLE BAKERY, AT A GLANCE</span><h1>Good day, Chanda <span>✳</span></h1><p>Here's what's happening at the bakery today.</p></div><button className="button button-primary" onClick={() => setView("pos")}><Plus size={16} /> New counter order</button></div><div className="stat-grid">{[[ShoppingBag, "Orders today", stats?.ordersToday ?? "—", "All order channels", "pink"], [CreditCard, "Order value today", stats ? money(stats.orderValueToday) : "—", "Excluding cancelled orders", "cream"], [PackageCheck, "In the kitchen", stats?.activeOrders ?? "—", "Orders to take care of", "sage"], [Users, "Your customers", stats?.totalCustomers ?? "—", "Across all orders", "lavender"]].map(([Icon, title, value, note, tint]) => <div className="stat-card" key={title}><div className={`stat-icon ${tint}`}><Icon size={18} /></div><span className="stat-title">{title}</span><strong>{value}</strong><small>{note}</small></div>)}</div><div className="admin-section-heading"><div><h2>Performance · last 30 days</h2><p>Booked sales and customer return rate.</p></div><button className="text-action" onClick={() => setView("analytics")}>Open analytics <ArrowRight size={15} /></button></div><div className="overview-kpi-strip"><div><span>Booked sales</span><strong>{analytics ? money(analytics.summary.bookedSales) : "—"}</strong></div><div><span>Average order value</span><strong>{analytics ? money(analytics.summary.averageOrderValue) : "—"}</strong></div><div><span>Repeat customers</span><strong>{analytics ? `${analytics.summary.repeatCustomerRate}%` : "—"}</strong></div><div><span>Cancelled orders</span><strong>{analytics?.summary.cancelledOrders ?? "—"}</strong></div></div><div className="admin-section-heading"><div><h2>Recent orders</h2><p>A little peek at what's on the table.</p></div><button className="text-action" onClick={() => setView("orders")}>All orders <ArrowRight size={15} /></button></div><div className="orders-table-wrap"><OrderTable orders={recentOrders} loading={loading} compact /></div><div className="admin-note"><Sparkles size={17} /><span><strong>Every order, one place.</strong> Website, walk-in, phone and WhatsApp orders all meet in the same kitchen queue.</span></div></>;
+  return <><div className="admin-page-heading"><div><span className="eyebrow">YOUR LITTLE BAKERY, AT A GLANCE</span><h1>Good day, Chanda <span>✳</span></h1><p>Here's what's happening at the bakery today.</p></div><button className="button button-primary" onClick={() => setView("pos")}><Plus size={16} /> New counter order</button></div><div className="stat-grid">{[[ShoppingBag, "Orders today", stats?.ordersToday ?? "—", "All order channels", "pink"], [CreditCard, "Order value today", stats ? money(stats.orderValueToday) : "—", "Excluding cancelled orders", "cream"], [PackageCheck, "In the kitchen", stats?.activeOrders ?? "—", "Orders to take care of", "sage"], [Users, "Your customers", stats?.totalCustomers ?? "—", "Across all orders", "lavender"]].map(([Icon, title, value, note, tint]) => <div className="stat-card" key={title}><div className={`stat-icon ${tint}`}><Icon size={18} /></div><span className="stat-title">{title}</span><strong>{value}</strong><small>{note}</small></div>)}</div>{isOwner && <><div className="admin-section-heading"><div><h2>Performance · last 30 days</h2><p>Booked sales and customer return rate.</p></div><button className="text-action" onClick={() => setView("analytics")}>Open analytics <ArrowRight size={15} /></button></div><div className="overview-kpi-strip"><div><span>Booked sales</span><strong>{analytics ? money(analytics.summary.bookedSales) : "—"}</strong></div><div><span>Average order value</span><strong>{analytics ? money(analytics.summary.averageOrderValue) : "—"}</strong></div><div><span>Repeat customers</span><strong>{analytics ? `${analytics.summary.repeatCustomerRate}%` : "—"}</strong></div><div><span>Cancelled orders</span><strong>{analytics?.summary.cancelledOrders ?? "—"}</strong></div></div></>}<div className="admin-section-heading"><div><h2>Recent orders</h2><p>A little peek at what's on the table.</p></div><button className="text-action" onClick={() => setView("orders")}>All orders <ArrowRight size={15} /></button></div><div className="orders-table-wrap"><OrderTable orders={recentOrders} loading={loading} compact /></div><div className="admin-note"><Sparkles size={17} /><span><strong>Every order, one place.</strong> Website, walk-in, phone and WhatsApp orders all meet in the same kitchen queue.</span></div></>;
 }
 
 function OrdersView({ orders, statusFilter, setStatusFilter, onAdvance, loading, onRefresh }) {
@@ -1040,8 +1140,9 @@ function PosView({ products, onCreated }) {
   return <><div className="admin-page-heading"><div><span className="eyebrow">ONE COUNTER, ONE ORDER SYSTEM</span><h1>Counter sale</h1><p>Ring up a walk-in, phone or WhatsApp order.</p></div><span className="pos-open-badge"><span /> READY FOR ORDERS</span></div><form className="pos-layout" onSubmit={submit}><div className="pos-left"><div className="pos-block-heading"><div><h2>Add a cake</h2><p>Search your bakery menu.</p></div><label className="search-field pos-search"><Search size={15} /><input value={query} onChange={(event) => { setQuery(event.target.value); setSelected(null); }} placeholder="Find a flavour" /></label></div><div className="pos-product-list">{availableProducts.slice(0, 8).map((product) => <button type="button" className={`pos-product ${selected?.id === product.id ? "pos-product-selected" : ""}`} key={product.id} onClick={() => setSelected(product)}><img src={product.imageUrl} alt="" /><span><strong>{product.name}</strong><small>½ kg from {money(product.halfPrice)}</small></span><Plus size={16} /></button>)}{availableProducts.length === 0 && <p className="pos-no-results">No matching cakes. Try another flavour.</p>}</div>{selected && <div className="pos-selection"><div><strong>{selected.name}</strong><button type="button" className="icon-button" onClick={() => setSelected(null)} aria-label="Remove selected product"><X size={16} /></button></div><div className="pos-selection-controls"><select value={weight} onChange={(event) => setWeight(event.target.value)}><option value="0.5kg">½ kg · {money(selected.halfPrice)}</option><option value="1kg">1 kg · {money(selected.kiloPrice)}</option></select><div className="quantity-control"><button type="button" onClick={() => setQuantity(Math.max(1, quantity - 1))}><Minus size={13} /></button><span>{quantity}</span><button type="button" onClick={() => setQuantity(Math.min(20, quantity + 1))}><Plus size={13} /></button></div><button type="button" className="text-action" onClick={addItem}>Add to order <ArrowRight size={14} /></button></div></div>}</div><div className="pos-right"><div className="pos-ticket"><div className="ticket-heading"><span><ShoppingBag size={17} /> CURRENT ORDER</span><strong>{items.length} item{items.length === 1 ? "" : "s"}</strong></div>{items.length === 0 ? <div className="ticket-empty"><CakeSlice size={24} /><span>Choose a cake to<br />start this order.</span></div> : <div className="ticket-items">{items.map((item, index) => <div className="ticket-item" key={`${item.productId}-${index}`}><div><strong>{item.name}</strong><small>{item.quantity} × {item.weight}</small></div><strong>{money(item.price * item.quantity)}</strong><button type="button" onClick={() => setItems((current) => current.filter((_, itemIndex) => itemIndex !== index))} aria-label={`Remove ${item.name}`}><X size={14} /></button></div>)}</div>}<div className="ticket-fields"><label>Order channel<select value={source} onChange={(event) => setSource(event.target.value)}><option value="walk-in">Walk-in</option><option value="phone">Phone</option><option value="whatsapp">WhatsApp</option></select></label><label>Customer name<input required minLength="2" maxLength="100" value={customer.name} onChange={(event) => setCustomer({ ...customer, name: event.target.value })} /></label><label>Phone number<input required minLength="7" maxLength="25" value={customer.phone} onChange={(event) => setCustomer({ ...customer, phone: event.target.value })} placeholder="+91" /></label><label>Payment at bakery<select value={paymentMethod} onChange={(event) => setPaymentMethod(event.target.value)}><option value="upi">UPI</option><option value="cash">Cash</option></select></label>{operations && (operations.minimumLeadTimeHours > 0 || operations.maximumOrdersPerDay > 0) && <label>Requested pickup time<input type="datetime-local" required min={minimumIndiaDateTime(operations.minimumLeadTimeHours)} value={requestedAt} onChange={(event) => setRequestedAt(event.target.value)} /></label>}</div><div className="ticket-total"><span>Total</span><strong>{money(total)}</strong></div>{error && <div className="form-error" role="alert">{error}</div>}<button disabled={submitting || !operations} className="button button-primary button-full">{submitting ? "Saving order…" : !operations ? "Loading order rules…" : <>Add to central orders <ArrowRight size={15} /></>}</button><p className="ticket-footnote">This sale joins the same production queue as online orders.</p></div></div></form></>;
 }
 
-function MenuView({ products, onProductsUpdated }) {
+function MenuView({ products, onProductsUpdated, isOwner }) {
   const [items, setItems] = useState(products);
+  useEffect(() => { setItems(products); }, [products]);
   const [editingId, setEditingId] = useState(null);
   const [draft, setDraft] = useState(null);
   const [error, setError] = useState("");
@@ -1085,7 +1186,7 @@ function MenuView({ products, onProductsUpdated }) {
     </form> : <div className={`menu-admin-row ${product.active ? "" : "menu-item-hidden"}`} key={product.id}>
       <img src={product.imageUrl} alt="" /><div className="menu-admin-name"><strong>{product.name}</strong><small>{product.category}{product.featured ? " · Bakery favourite" : ""}{product.active ? "" : " · Hidden from customers"}</small></div>
       {product.halfPrice ? <><span><small>½ kg</small><strong>{money(product.halfPrice)}</strong></span><span><small>1 kg</small><strong>{money(product.kiloPrice)}</strong></span></> : <span className="enquire-admin">Price on enquiry</span>}
-      <button className="button button-outline menu-edit-button" onClick={() => beginEdit(product)}><Pencil size={13} /> Edit</button>
+      {isOwner && <button className="button button-outline menu-edit-button" onClick={() => beginEdit(product)}><Pencil size={13} /> Edit</button>}
     </div>)}</div>
     <p className="menu-admin-note"><BadgeCheck size={16} /> Prices shown began with the supplied menu. Dry cake prices remain enquiry-only until you set both sizes.</p>
   </>;

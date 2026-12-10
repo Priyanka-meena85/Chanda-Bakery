@@ -33,8 +33,10 @@ import {
   listCustomers,
   listOwnerApplications,
   listOrders,
+  listPendingTeamUsers,
   listProducts,
   reviewOwnerApplication,
+  reviewPendingTeamUser,
   saveBusinessSettings,
   savePendingMfaSecret,
   updateCustomerProfile,
@@ -80,9 +82,6 @@ function isStrongSecret(value) {
 
 if (!isStrongSecret(jwtSecret)) {
   throw new Error("JWT_SECRET must be a unique random value of at least 32 characters. Generate one with: node -e \"console.log(require('node:crypto').randomBytes(48).toString('base64url'))\"");
-}
-if (ownerSetupToken && (!isStrongSecret(ownerSetupToken) || ownerSetupToken === jwtSecret)) {
-  throw new Error("OWNER_SETUP_TOKEN must be a different unique random value of at least 32 characters.");
 }
 if (bakeryProxyToken && !isStrongSecret(bakeryProxyToken)) {
   throw new Error("BAKERY_PROXY_TOKEN must be a unique random value of at least 32 characters.");
@@ -179,9 +178,11 @@ const orderLimiter = rateLimit({
 const credentialsSchema = z.object({
   name: z.string().trim().min(2).max(80),
   email: z.string().trim().email().max(254),
-  password: z.string().min(10).max(128)
+  password: z.string().min(8).max(128)
 });
-const ownerSetupSchema = credentialsSchema.extend({ setupToken: z.string().min(1).max(256) });
+const registerSchema = credentialsSchema.extend({
+  role: z.enum(["customer", "staff", "owner"]).optional().default("customer")
+});
 
 const orderSchema = z.object({
   customer: z.object({
@@ -311,23 +312,20 @@ function authenticatedSession(request, response, next) {
     return response.status(401).json({ error: "Please sign in to continue." });
   }
   const user = findUserById(Number(claims.sub));
-  if (!user || (user.role === "owner" && !user.mfa_enabled)) {
+  if (!user || user.approval_status !== "approved") {
     return response.status(401).json({ error: "Please sign in to continue." });
   }
   request.user = { sub: user.id, role: user.role, name: user.name, email: user.email };
   next();
 }
 
-function isSetupTokenValid(candidate, configured) {
-  const candidateBuffer = Buffer.from(candidate);
-  const configuredBuffer = Buffer.from(configured);
-  return candidateBuffer.length === configuredBuffer.length && timingSafeEqual(candidateBuffer, configuredBuffer);
-}
-
-function authenticatedAs(role) {
+function authenticatedAs(roles) {
+  const allowed = Array.isArray(roles) ? roles : [roles];
   return (request, response, next) => {
     authenticatedSession(request, response, () => {
-      if (request.user.role !== role) return response.status(403).json({ error: `This page is for ${role} accounts.` });
+      if (!allowed.includes(request.user.role)) {
+        return response.status(403).json({ error: `This page is for ${allowed.join(" or ")} accounts.` });
+      }
       next();
     });
   };
@@ -351,6 +349,7 @@ function optionalCustomer(request, response, next) {
 }
 
 const requireOwner = authenticatedAs("owner");
+const requireTeam = authenticatedAs(["owner", "staff"]);
 const requireCustomer = authenticatedAs("customer");
 
 app.get("/api/health", (_request, response) => response.json({ status: "ok" }));
@@ -363,8 +362,7 @@ app.get("/api/operations", (_request, response) => {
   });
 });
 app.get("/api/auth/status", (_request, response) => response.json({
-  setupRequired: countOwners() === 0,
-  ownerSetupConfigured: Boolean(ownerSetupToken)
+  setupRequired: countOwners() === 0
 }));
 app.get("/api/auth/mfa/pending", (request, response) => {
   const setupUser = getPreAuthUser(request, "setup");
@@ -417,36 +415,41 @@ app.post("/api/auth/logout", (_request, response) => {
 });
 
 app.post("/api/auth/setup", setupLimiter, async (request, response) => {
-  const parsed = ownerSetupSchema.safeParse(request.body);
-  if (!parsed.success) return response.status(400).json({ error: "Enter your name, email, password, and owner setup key." });
-  const setupSecret = ownerSetupToken;
-  if (!setupSecret) return response.status(503).json({ error: "Owner setup is not configured. Set OWNER_SETUP_TOKEN on the server." });
-  if (!isSetupTokenValid(parsed.data.setupToken, setupSecret)) return response.status(403).json({ error: "The owner setup key is incorrect." });
-  if (countOwners() > 0) return response.status(409).json({ error: "Owner setup is already complete. Please sign in." });
+  const parsed = credentialsSchema.safeParse(request.body);
+  if (!parsed.success) return response.status(400).json({ error: "Enter your name, a valid email, and a password with at least 8 characters." });
+  if (countOwners() > 0) return response.status(409).json({ error: "An owner account already exists. Sign up or sign in instead." });
+  if (findUserByEmail(parsed.data.email)) return response.status(409).json({ error: "That email already has an account. Please sign in instead." });
   try {
     const passwordHash = await bcrypt.hash(parsed.data.password, 12);
-    if (countOwners() > 0) return response.status(409).json({ error: "Owner setup has already been completed." });
-    const user = createUser({ ...parsed.data, passwordHash, role: "owner" });
-    startPreAuth(response, user, "setup");
-    response.status(201).json({ user, mfaStep: "setup" });
+    if (countOwners() > 0) return response.status(409).json({ error: "An owner account already exists. Sign up or sign in instead." });
+    const user = createUser({ ...parsed.data, passwordHash, role: "owner", approvalStatus: "approved" });
+    response.status(201).json({ user, pendingApproval: false });
   } catch (error) {
     logRequestFailure("Owner setup", error);
-    response.status(500).json({ error: "Unable to complete owner setup." });
+    response.status(500).json({ error: "Unable to create owner account." });
   }
 });
 
 app.post("/api/auth/register", authLimiter, async (request, response) => {
-  const parsed = credentialsSchema.safeParse(request.body);
-  if (!parsed.success) return response.status(400).json({ error: "Enter your name, a valid email, and a password with at least 10 characters." });
+  const parsed = registerSchema.safeParse(request.body);
+  if (!parsed.success) return response.status(400).json({ error: "Enter your name, a valid email, and a password with at least 8 characters." });
   if (findUserByEmail(parsed.data.email)) return response.status(409).json({ error: "That email already has an account. Please sign in instead." });
   try {
     const passwordHash = await bcrypt.hash(parsed.data.password, 12);
     if (findUserByEmail(parsed.data.email)) return response.status(409).json({ error: "That email already has an account. Please sign in instead." });
-    const user = createUser({ ...parsed.data, passwordHash, role: "customer" });
-    startSession(response, user);
-    response.status(201).json({ user });
+    const requestedRole = parsed.data.role;
+    const isFirstOwner = requestedRole === "owner" && countOwners() === 0;
+    const approvalStatus = requestedRole === "customer" || isFirstOwner ? "approved" : "pending";
+    const user = createUser({
+      name: parsed.data.name,
+      email: parsed.data.email,
+      passwordHash,
+      role: requestedRole,
+      approvalStatus
+    });
+    response.status(201).json({ user, pendingApproval: approvalStatus === "pending" });
   } catch (error) {
-    logRequestFailure("Customer registration", error);
+    logRequestFailure("Account registration", error);
     response.status(500).json({ error: "We couldn't create your account just now. Please try again." });
   }
 });
@@ -459,17 +462,22 @@ app.post("/api/auth/login", authLimiter, async (request, response) => {
     return response.status(401).json({ error: "Email or password is incorrect." });
   }
   const currentUser = findUserById(user.id);
-  if (currentUser.role === "owner") {
-    const flow = currentUser.mfa_enabled ? "challenge" : "setup";
-    startPreAuth(response, currentUser, flow);
+  if (currentUser.approval_status === "pending") {
+    return response.status(403).json({ error: "Your account is waiting for owner approval. Once approved, sign in with your email and password." });
+  }
+  if (currentUser.approval_status === "rejected") {
+    return response.status(403).json({ error: "This account request was declined by the bakery owner." });
+  }
+  if (currentUser.role === "owner" && currentUser.mfa_enabled) {
+    startPreAuth(response, currentUser, "challenge");
     response.json({
       user: { id: currentUser.id, name: currentUser.name, email: currentUser.email, role: currentUser.role },
-      mfaStep: flow === "challenge" ? "verify" : "setup"
+      mfaStep: "verify"
     });
     return;
   }
-  startSession(response, user);
-  response.json({ user: { id: user.id, name: user.name, email: user.email, role: user.role } });
+  startSession(response, currentUser);
+  response.json({ user: { id: currentUser.id, name: currentUser.name, email: currentUser.email, role: currentUser.role } });
 });
 
 app.get("/api/customer/orders", requireCustomer, (request, response) => response.json(listCustomerOrders(request.user.sub)));
@@ -506,26 +514,26 @@ app.post("/api/orders", orderLimiter, optionalCustomer, (request, response) => {
   }
 });
 
-app.get("/api/admin/stats", requireOwner, (_request, response) => response.json(getDashboardStats()));
-app.get("/api/admin/orders", requireOwner, (_request, response) => response.json(listOrders()));
+app.get("/api/admin/stats", requireTeam, (_request, response) => response.json(getDashboardStats()));
+app.get("/api/admin/orders", requireTeam, (_request, response) => response.json(listOrders()));
 app.get("/api/admin/analytics", requireOwner, (request, response) => {
   const parsed = z.coerce.number().int().refine((days) => [7, 30, 90].includes(days)).safeParse(request.query.days || 30);
   if (!parsed.success) return response.status(400).json({ error: "Choose an analytics period of 7, 30, or 90 days." });
   response.json(getAnalytics(parsed.data));
 });
-app.get("/api/admin/customers", requireOwner, (request, response) => {
+app.get("/api/admin/customers", requireTeam, (request, response) => {
   const parsed = z.string().trim().max(100).safeParse(request.query.search || "");
   if (!parsed.success) return response.status(400).json({ error: "Customer search must be 100 characters or fewer." });
   response.json(listCustomers(parsed.data));
 });
-app.get("/api/admin/customers/:id", requireOwner, (request, response) => {
+app.get("/api/admin/customers/:id", requireTeam, (request, response) => {
   const id = z.coerce.number().int().positive().safeParse(request.params.id);
   if (!id.success) return response.status(400).json({ error: "Customer not found." });
   const customer = getCustomerDetails(id.data);
   if (!customer) return response.status(404).json({ error: "Customer not found." });
   response.json(customer);
 });
-app.patch("/api/admin/customers/:id", requireOwner, (request, response) => {
+app.patch("/api/admin/customers/:id", requireTeam, (request, response) => {
   const id = z.coerce.number().int().positive().safeParse(request.params.id);
   const profile = customerProfileSchema.safeParse(request.body);
   if (!id.success || !profile.success) return response.status(400).json({ error: "Check the customer notes and tags, then try again." });
@@ -533,7 +541,7 @@ app.patch("/api/admin/customers/:id", requireOwner, (request, response) => {
   if (!customer) return response.status(404).json({ error: "Customer not found." });
   response.json({ customer });
 });
-app.get("/api/admin/products", requireOwner, (_request, response) => response.json(listAllProducts()));
+app.get("/api/admin/products", requireTeam, (_request, response) => response.json(listAllProducts()));
 app.patch("/api/admin/products/:id", requireOwner, (request, response) => {
   const parsed = productUpdateSchema.safeParse(request.body);
   if (!parsed.success) return response.status(400).json({ error: "Check the product name, prices, image URL, and visibility settings." });
@@ -541,7 +549,7 @@ app.patch("/api/admin/products/:id", requireOwner, (request, response) => {
   if (!product) return response.status(404).json({ error: "Product not found." });
   response.json({ product });
 });
-app.get("/api/admin/settings", requireOwner, (_request, response) => response.json(getBusinessSettings()));
+app.get("/api/admin/settings", requireTeam, (_request, response) => response.json(getBusinessSettings()));
 app.put("/api/admin/settings", requireOwner, (request, response) => {
   const parsed = businessSettingsSchema.safeParse(request.body);
   if (!parsed.success) return response.status(400).json({ error: parsed.error.issues[0]?.message || "Check the order settings and delivery areas." });
@@ -555,8 +563,18 @@ app.patch("/api/admin/owner-applications/:id", requireOwner, (request, response)
   if (!application) return response.status(404).json({ error: "This application was already reviewed or no longer exists." });
   response.json({ application });
 });
+app.get("/api/admin/team-requests", requireOwner, (_request, response) => response.json(listPendingTeamUsers()));
+app.patch("/api/admin/team-requests/:id", requireOwner, (request, response) => {
+  const parsed = z.object({ decision: z.enum(["approved", "rejected"]) }).safeParse(request.body);
+  if (!parsed.success) return response.status(400).json({ error: "Choose approve or decline for this team account." });
+  const userId = Number(request.params.id);
+  if (userId === Number(request.user.sub)) return response.status(400).json({ error: "You cannot review your own account." });
+  const member = reviewPendingTeamUser(userId, parsed.data.decision);
+  if (!member) return response.status(404).json({ error: "This team request was already reviewed or no longer exists." });
+  response.json({ member });
+});
 
-app.post("/api/admin/orders", requireOwner, (request, response) => {
+app.post("/api/admin/orders", requireTeam, (request, response) => {
   const parsed = orderSchema.safeParse(request.body);
   if (!parsed.success || parsed.data.source === "website") {
     return response.status(400).json({ error: "Enter valid customer and item details for a manual order." });
@@ -571,7 +589,7 @@ app.post("/api/admin/orders", requireOwner, (request, response) => {
   }
 });
 
-app.patch("/api/admin/orders/:id/status", requireOwner, (request, response) => {
+app.patch("/api/admin/orders/:id/status", requireTeam, (request, response) => {
   const status = request.body?.status;
   if (typeof status !== "string" || !Object.hasOwn(orderTransitions, status)) {
     return response.status(400).json({ error: "That order status transition is not allowed." });
