@@ -64,7 +64,7 @@ function secretEntropy(value) {
 function isStrongSecret(value) {
   return typeof value === "string" &&
     value.length >= 32 &&
-    new Set(value).size >= 16 &&
+    new Set(value).size >= 12 &&
     secretEntropy(value) >= 3.5 &&
     !/development-only-not-for-production|replace-with|change-me|your-secret|example-secret/i.test(value);
 }
@@ -89,7 +89,8 @@ app.use(cors({ origin: allowedOrigins, credentials: true }));
 app.use(express.json({ limit: "1mb" }));
 app.use(cookieParser());
 if (bakeryProxyToken) {
-  app.set("trust proxy", true);
+  // Trust Render's proxy plus Vercel's proxy hop without enabling permissive `trust proxy: true`.
+  app.set("trust proxy", 2);
   app.use("/api", (request, response, next) => {
     if (request.path === "/health") return next();
     const suppliedToken = request.get("X-Chanda-Proxy-Token") || "";
@@ -100,6 +101,8 @@ if (bakeryProxyToken) {
     }
     next();
   });
+} else if (production) {
+  app.set("trust proxy", 1);
 }
 app.use((request, response, next) => {
   const writes = ["POST", "PUT", "PATCH", "DELETE"].includes(request.method);

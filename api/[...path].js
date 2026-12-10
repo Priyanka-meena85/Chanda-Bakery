@@ -10,8 +10,8 @@ function proxyError(status, error) {
 
 export default {
   async fetch(request) {
-    const backendUrl = process.env.BAKERY_API_URL;
-    const proxyToken = process.env.BAKERY_PROXY_TOKEN;
+    const backendUrl = process.env.BAKERY_API_URL?.trim();
+    const proxyToken = process.env.BAKERY_PROXY_TOKEN?.trim();
     if (!backendUrl || !proxyToken) {
       return proxyError(503, "The bakery API proxy is not configured.");
     }
@@ -46,10 +46,11 @@ export default {
 
     let body;
     if (!["GET", "HEAD"].includes(request.method)) {
-      body = await request.arrayBuffer();
-      if (body.byteLength > maxRequestBodyBytes) {
+      const buffer = await request.arrayBuffer();
+      if (buffer.byteLength > maxRequestBodyBytes) {
         return proxyError(413, "Request body is too large.");
       }
+      if (buffer.byteLength > 0) body = buffer;
     }
 
     try {
@@ -65,12 +66,13 @@ export default {
       responseHeaders.delete("content-length");
       responseHeaders.delete("transfer-encoding");
       responseHeaders.set("Cache-Control", "no-store");
-      return new Response(upstreamResponse.body, {
+      const responseBody = [204, 205, 304].includes(upstreamResponse.status) ? null : upstreamResponse.body;
+      return new Response(responseBody, {
         status: upstreamResponse.status,
         headers: responseHeaders
       });
     } catch (error) {
-      console.error("Bakery API upstream request failed:", error.name);
+      console.error("Bakery API upstream request failed:", error?.code || error?.name || "UnknownError");
       return proxyError(502, "The bakery service is temporarily unavailable.");
     }
   }

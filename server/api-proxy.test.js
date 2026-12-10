@@ -51,6 +51,39 @@ test("Vercel API proxy forwards API requests and same-origin auth headers", asyn
   }
 });
 
+test("Vercel API proxy trims env vars and handles 204 responses without body", async () => {
+  const previousBackend = process.env.BAKERY_API_URL;
+  const previousToken = process.env.BAKERY_PROXY_TOKEN;
+  const previousFetch = globalThis.fetch;
+  let upstream;
+  process.env.BAKERY_API_URL = "  https://chanda-api.onrender.com/  ";
+  process.env.BAKERY_PROXY_TOKEN = "  private-proxy-secret\n";
+  globalThis.fetch = async (url, options) => {
+    upstream = { url: String(url), options };
+    return new Response(null, { status: 204 });
+  };
+
+  try {
+    const request = new Request("https://chanda-bakery.vercel.app/api/auth/logout", {
+      method: "POST",
+      headers: { Origin: "https://chanda-bakery.vercel.app" }
+    });
+    const response = await proxy.fetch(request);
+
+    assert.equal(upstream.url, "https://chanda-api.onrender.com/api/auth/logout");
+    assert.equal(upstream.options.headers.get("x-chanda-proxy-token"), "private-proxy-secret");
+    assert.equal(upstream.options.body, undefined);
+    assert.equal(response.status, 204);
+    assert.equal(response.body, null);
+  } finally {
+    globalThis.fetch = previousFetch;
+    if (previousBackend === undefined) delete process.env.BAKERY_API_URL;
+    else process.env.BAKERY_API_URL = previousBackend;
+    if (previousToken === undefined) delete process.env.BAKERY_PROXY_TOKEN;
+    else process.env.BAKERY_PROXY_TOKEN = previousToken;
+  }
+});
+
 test("Vercel API proxy fails closed when backend configuration is missing", async () => {
   const previousBackend = process.env.BAKERY_API_URL;
   const previousToken = process.env.BAKERY_PROXY_TOKEN;

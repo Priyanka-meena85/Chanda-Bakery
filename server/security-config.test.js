@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawn, spawnSync } from "node:child_process";
 
 test("server refuses the known development JWT secret before starting", () => {
   const result = spawnSync(process.execPath, ["--input-type=module", "-e", 'import("./server/index.js")'], {
@@ -24,4 +27,70 @@ test("server refuses a missing JWT secret before starting", () => {
 
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /JWT_SECRET must be a unique random value/);
+});
+
+test("server rate limiting avoids ERR_ERL_PERMISSIVE_TRUST_PROXY when proxy token is enabled", async () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "chanda-rate-limit-"));
+  const port = 4590 + Math.floor(Math.random() * 400);
+  const jwtSecret = "A9kLmP2qRtV7xYz3BcDfGhJkMnPqRsTvWxYz123456";
+  const proxyToken = "Z8nKpQ4wSyU6vXz2CdFgHjKmNpQrStVwXyZ9876543";
+  const child = spawn(process.execPath, ["server/index.js"], {
+    cwd: process.cwd(),
+    env: {
+      ...process.env,
+      PORT: String(port),
+      NODE_ENV: "development",
+      DATABASE_PATH: path.join(tempDir, "test.sqlite"),
+      JWT_SECRET: jwtSecret,
+      BAKERY_PROXY_TOKEN: proxyToken,
+      CORS_ORIGIN: "https://chanda-bakery.vercel.app"
+    },
+    stdio: ["ignore", "pipe", "pipe"]
+  });
+
+  let stdout = "";
+  let stderr = "";
+  child.stdout.on("data", (chunk) => { stdout += chunk.toString(); });
+  child.stderr.on("data", (chunk) => { stderr += chunk.toString(); });
+
+  try {
+    await new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error(`Server did not start: ${stderr}`)), 10000);
+      child.stdout.on("data", () => {
+        if (stdout.includes("listening on")) {
+          clearTimeout(timeout);
+          resolve();
+        }
+      });
+      child.on("exit", (code) => {
+        clearTimeout(timeout);
+        reject(new Error(`Server exited early (${code}): ${stderr}`));
+      });
+    });
+
+    const getRes = await fetch(`http://127.0.0.1:${port}/api/products`, {
+      headers: { "X-Chanda-Proxy-Token": proxyToken }
+    });
+    assert.equal(getRes.status, 200);
+    const csrfCookie = getRes.headers.getSetCookie().find((c) => c.startsWith("chanda_csrf="));
+    const csrfToken = csrfCookie.split(";")[0].split("=")[1];
+
+    const loginRes = await fetch(`http://127.0.0.1:${port}/api/auth/login`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: `chanda_csrf=${csrfToken}`,
+        Origin: "https://chanda-bakery.vercel.app",
+        "X-CSRF-Token": csrfToken,
+        "X-Chanda-Proxy-Token": proxyToken,
+        "X-Forwarded-For": "203.0.113.10, 10.0.0.1"
+      },
+      body: JSON.stringify({ email: "nobody@example.com", password: "wrong-password" })
+    });
+    assert.equal(loginRes.status, 401);
+    assert.doesNotMatch(stderr, /ERR_ERL_PERMISSIVE_TRUST_PROXY/);
+  } finally {
+    child.kill();
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
 });
