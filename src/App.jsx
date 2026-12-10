@@ -354,6 +354,12 @@ function Shop({ products, operations, currentCustomer, syncError, syncing, onRet
 }
 
 function ProductCard({ product, onAdd }) {
+  const [addedWeight, setAddedWeight] = useState("");
+  const handleAdd = (weight) => {
+    onAdd(product, weight);
+    setAddedWeight(weight);
+    window.setTimeout(() => setAddedWeight((current) => current === weight ? "" : current), 1200);
+  };
   return <article className="product-card">
     <div className="product-image">
       <img src={product.imageUrl} alt={`${product.name} celebration cake at Chanda Bakery Dibiyapur`} width="400" height="296" loading="lazy" decoding="async" />
@@ -373,8 +379,12 @@ function ProductCard({ product, onAdd }) {
           <span><small>1 kg</small><strong>{money(product.kiloPrice)}</strong></span>
         </div>
         <div className="product-buttons">
-          <button type="button" onClick={() => onAdd(product, "0.5kg")}>½ kg <Plus size={14} /></button>
-          <button type="button" onClick={() => onAdd(product, "1kg")}>1 kg <Plus size={14} /></button>
+          <button type="button" className={addedWeight === "0.5kg" ? "added" : ""} onClick={() => handleAdd("0.5kg")}>
+            {addedWeight === "0.5kg" ? <><Check size={14} /> Added</> : <>½ kg <Plus size={14} /></>}
+          </button>
+          <button type="button" className={addedWeight === "1kg" ? "added" : ""} onClick={() => handleAdd("1kg")}>
+            {addedWeight === "1kg" ? <><Check size={14} /> Added</> : <>1 kg <Plus size={14} /></>}
+          </button>
         </div>
       </> : (
         <a className="enquire-link" href={`https://wa.me/${phoneNumber.replace("+", "")}?text=${encodeURIComponent(`Hi Chanda Bakery, I'd like to enquire about ${product.name}.`)}`} target="_blank" rel="noreferrer">
@@ -704,7 +714,13 @@ function Checkout({ cart, addons = [], addonsTotal = 0, total, currentCustomer, 
   };
   return <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><form className="checkout-modal" onSubmit={submit}>
     <div className="modal-heading"><div><span className="eyebrow">LET'S MAKE IT OFFICIAL</span><h3>One sweet order.</h3></div><button type="button" className="icon-button" onClick={onClose} aria-label="Close checkout"><X size={20} /></button></div>
-    <div className="checkout-order-summary"><span>{cart.reduce((sum, item) => sum + item.quantity, 0)} cake{cart.length === 1 && cart[0].quantity === 1 ? "" : "s"}{addonsTotal ? ` + celebration add-ons` : ""}{form.fulfillment === "delivery" && deliveryZone ? ` · delivery ${money(deliveryZone.fee)}` : ""}</span><strong>{money(orderTotal)}</strong></div>
+    <div className="checkout-order-summary">
+      <div>
+        <span>{cart.reduce((sum, item) => sum + item.quantity, 0)} cake{cart.length === 1 && cart[0].quantity === 1 ? "" : "s"}{addonsTotal ? ` + celebration add-ons` : ""}{form.fulfillment === "delivery" && deliveryZone ? ` · delivery ${money(deliveryZone.fee)}` : ""}</span>
+        <small className="checkout-items-preview">{cart.map((item) => `${item.quantity}× ${item.name} (${item.weight})`).join(", ")}</small>
+      </div>
+      <strong>{money(orderTotal)}</strong>
+    </div>
     {!operations && (
       <div className="checkout-sync-banner" role="status">
         <span>{syncing ? "Syncing live delivery & timing rules…" : "Live delivery settings couldn't load — pickup is ready below, or send directly on WhatsApp."}</span>
