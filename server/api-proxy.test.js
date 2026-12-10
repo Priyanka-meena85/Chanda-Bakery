@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import proxy from "../api/[...path].js";
+import proxy from "../api/proxy.js";
 
 test("Vercel API proxy forwards API requests and same-origin auth headers", async () => {
   const previousBackend = process.env.BAKERY_API_URL;
@@ -121,6 +121,41 @@ test("Vercel API proxy returns 504 JSON when upstream times out", async () => {
     assert.deepEqual(await response.json(), {
       error: "The bakery server is taking too long to respond. Please try again in a moment."
     });
+  } finally {
+    globalThis.fetch = previousFetch;
+    if (previousBackend === undefined) delete process.env.BAKERY_API_URL;
+    else process.env.BAKERY_API_URL = previousBackend;
+    if (previousToken === undefined) delete process.env.BAKERY_PROXY_TOKEN;
+    else process.env.BAKERY_PROXY_TOKEN = previousToken;
+  }
+});
+
+test("Vercel API proxy resolves multi-segment rewritten paths and blocks direct /api/proxy hits", async () => {
+  const previousBackend = process.env.BAKERY_API_URL;
+  const previousToken = process.env.BAKERY_PROXY_TOKEN;
+  const previousFetch = globalThis.fetch;
+  let upstreamUrl;
+  process.env.BAKERY_API_URL = "https://chanda-api.onrender.com";
+  process.env.BAKERY_PROXY_TOKEN = "private-proxy-secret";
+  globalThis.fetch = async (url) => {
+    upstreamUrl = String(url);
+    return new Response(JSON.stringify({ setupRequired: true }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" }
+    });
+  };
+
+  try {
+    const rewritten = await proxy.fetch(
+      new Request("https://chanda-bakery.vercel.app/api/proxy?__bakery_path=admin/analytics&days=30")
+    );
+    assert.equal(rewritten.status, 200);
+    assert.equal(upstreamUrl, "https://chanda-api.onrender.com/api/admin/analytics?days=30");
+    assert.deepEqual(await rewritten.json(), { setupRequired: true });
+
+    const direct = await proxy.fetch(new Request("https://chanda-bakery.vercel.app/api/proxy"));
+    assert.equal(direct.status, 404);
+    assert.deepEqual(await direct.json(), { error: "API route not found." });
   } finally {
     globalThis.fetch = previousFetch;
     if (previousBackend === undefined) delete process.env.BAKERY_API_URL;

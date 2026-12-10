@@ -36,14 +36,22 @@ export default {
     }
 
     const incomingUrl = new URL(request.url);
-    if (!incomingUrl.pathname.startsWith("/api/")) {
+    const rewrittenPath = incomingUrl.searchParams.get("__bakery_path");
+    if (rewrittenPath !== null) {
+      incomingUrl.searchParams.delete("__bakery_path");
+    }
+    const targetPath = rewrittenPath !== null
+      ? `/api/${rewrittenPath.replace(/^\/+/, "")}`
+      : incomingUrl.pathname;
+
+    if (!targetPath.startsWith("/api/") || targetPath === "/api/" || targetPath === "/api/proxy") {
       return proxyError(404, "API route not found.");
     }
     if (!allowedMethods.has(request.method)) {
       return proxyError(405, "This API method is not supported.");
     }
 
-    const upstreamUrl = new URL(incomingUrl.pathname + incomingUrl.search, backendOrigin.origin);
+    const upstreamUrl = new URL(targetPath + incomingUrl.search, backendOrigin.origin);
     const headers = new Headers();
     for (const name of ["accept", "content-type", "cookie", "origin", "x-csrf-token"]) {
       const value = request.headers.get(name);
