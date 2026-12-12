@@ -1,10 +1,20 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowRight, ArrowUpRight, BadgeCheck, CakeSlice, Check,
-  ChevronDown, Clock3, Cookie, Heart, MapPin, Menu, MessageCircle, Minus,
+  ChevronDown, Clock3, Cookie, Gift, Heart, MapPin, Menu, MessageCircle, Minus,
   Phone, Plus, RefreshCw, Search, Send, ShieldCheck, ShoppingBag, Sparkles,
   Store, UserRound, X
 } from "lucide-react";
+
+const HERO_FLOWERS = Array.from({ length: 6 }, (_, index) => index * 60);
+
+const OCCASION_OPTIONS = [
+  { id: "Birthday", label: "Birthday", Icon: CakeSlice },
+  { id: "Anniversary", label: "Anniversary", Icon: Heart },
+  { id: "Kids Celebration", label: "Kids Celebration", Icon: Sparkles },
+  { id: "Thank You / Gift", label: "Thank You / Gift", Icon: Gift },
+  { id: "Other", label: "Other", Icon: BadgeCheck }
+];
 import { createAssistantReply } from "./bakery-assistant.js";
 import { api, fetchSessionUser } from "./api.js";
 import { seedProducts } from "../server/seed.js";
@@ -43,6 +53,20 @@ function Shop({ products, operations, currentCustomer, syncError, syncing, onRet
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [activeSection, setActiveSection] = useState("home");
   const [notice, setNotice] = useState("");
+  useEffect(() => {
+    const elements = document.querySelectorAll(".reveal");
+    if (!elements.length || !("IntersectionObserver" in window)) return;
+    const observer = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (entry.isIntersecting) {
+          entry.target.classList.add("in-view");
+          observer.unobserve(entry.target);
+        }
+      }
+    }, { threshold: 0.15, rootMargin: "0px 0px -40px 0px" });
+    elements.forEach((element) => observer.observe(element));
+    return () => observer.disconnect();
+  }, []);
   useEffect(() => {
     try {
       window.sessionStorage.setItem(cartStorageKey, JSON.stringify(cart));
@@ -190,6 +214,9 @@ function Shop({ products, operations, currentCustomer, syncError, syncing, onRet
             </div>
           </div>
           <div className="hero-art">
+            <div className="hero-flower-ring" aria-hidden="true">
+              {HERO_FLOWERS.map((angle) => <span key={angle} style={{ transform: `rotate(${angle}deg)` }}><i style={{ transform: `rotate(${-angle}deg)`, animationDelay: `${angle / 60 * 0.4}s` }}>🌸</i></span>)}
+            </div>
             <div className="hero-image-frame">
               <img
                 src="/chanda-logo.webp"
@@ -224,9 +251,9 @@ function Shop({ products, operations, currentCustomer, syncError, syncing, onRet
             <a className="button button-outline" href="#menu">Explore the cake menu <ArrowRight size={15} /></a>
           </div>
           <div className="order-steps">
-            <article className="order-step"><span className="order-step-number">01</span><span className="order-step-icon"><CakeSlice size={20} /></span><h3>Find your favourite</h3><p>Browse the menu, check ½ kg or 1 kg servings, and pick your flavour.</p></article>
-            <article className="order-step"><span className="order-step-number">02</span><span className="order-step-icon"><ShoppingBag size={20} /></span><h3>Customize &amp; place order</h3><p>Choose eggless style, cake message, candles or topper, and checkout in seconds.</p></article>
-            <article className="order-step"><span className="order-step-number">03</span><span className="order-step-icon"><Phone size={20} /></span><h3>We bake &amp; confirm</h3><p>Our bakery team calls to confirm collection or local Dibiyapur delivery.</p></article>
+            <article className="order-step reveal" style={{ transitionDelay: "0ms" }}><span className="order-step-number">01</span><span className="order-step-icon"><CakeSlice size={20} /></span><h3>Find your favourite</h3><p>Browse the menu, check ½ kg or 1 kg servings, and pick your flavour.</p></article>
+            <article className="order-step reveal" style={{ transitionDelay: "90ms" }}><span className="order-step-number">02</span><span className="order-step-icon"><ShoppingBag size={20} /></span><h3>Customize &amp; place order</h3><p>Choose eggless style, cake message, candles or topper, and checkout in seconds.</p></article>
+            <article className="order-step reveal" style={{ transitionDelay: "180ms" }}><span className="order-step-number">03</span><span className="order-step-icon"><Phone size={20} /></span><h3>We bake &amp; confirm</h3><p>Our bakery team calls to confirm collection or local Dibiyapur delivery.</p></article>
           </div>
         </section>
 
@@ -302,7 +329,7 @@ function Shop({ products, operations, currentCustomer, syncError, syncing, onRet
             </div>
             <div className="story-note"><span>✳</span> A LITTLE MORE<br />LOVE IN EVERY<br />LAYER.</div>
           </div>
-          <div className="story-copy"><div className="eyebrow"><span className="eyebrow-line" /> FROM OUR OVEN, WITH LOVE</div><h2>Some things just<br />taste like <em>together.</em></h2><p>At Chanda Bakery, we believe the best part of a cake is the people gathered around it. We're a neighbourhood bakery in Dibiyapur, making the classics you love and the memories you keep.</p><a className="button button-outline" href={whatsappEnquiryUrl} target="_blank" rel="noreferrer">Tell us what you're celebrating <ArrowRight size={16} /></a></div>
+          <div className="story-copy reveal"><div className="eyebrow"><span className="eyebrow-line" /> FROM OUR OVEN, WITH LOVE</div><h2>Some things just<br />taste like <em>together.</em></h2><p>At Chanda Bakery, we believe the best part of a cake is the people gathered around it. We're a neighbourhood bakery in Dibiyapur, making the classics you love and the memories you keep.</p><a className="button button-outline" href={whatsappEnquiryUrl} target="_blank" rel="noreferrer">Tell us what you're celebrating <ArrowRight size={16} /></a></div>
         </section>
 
         <section className="faq-section" id="faq">
@@ -349,7 +376,7 @@ function Shop({ products, operations, currentCustomer, syncError, syncing, onRet
         </section>
 
         <section className="visit-section section-wrap" id="visit">
-          <div className="visit-copy">
+          <div className="visit-copy reveal">
             <div className="eyebrow"><span className="eyebrow-line" /> COME SAY HELLO</div>
             <h2>Your neighbourhood<br /><em>cake stop.</em></h2>
             <p>Drop by, pick up a cake, and leave with something lovely.</p>
@@ -451,7 +478,7 @@ function Shop({ products, operations, currentCustomer, syncError, syncing, onRet
           </div>
         </div>
       )}
-      {checkoutOpen && <Checkout cart={cart} addons={addons} addonsTotal={addonsTotal} total={grandTotal} currentCustomer={currentCustomer} operations={operations} syncing={syncing} onRetrySync={onRetrySync} onClose={() => setCheckoutOpen(false)} onSuccess={(order) => { setCart([]); setAddons([]); setCheckoutOpen(false); onOrderPlaced(order); }} />}
+      {checkoutOpen && <Checkout cart={cart} addons={addons} addonsTotal={addonsTotal} total={grandTotal} currentCustomer={currentCustomer} operations={operations} syncing={syncing} onRetrySync={onRetrySync} onToggleAddon={toggleAddon} onClose={() => setCheckoutOpen(false)} onSuccess={(order) => { setCart([]); setAddons([]); setCheckoutOpen(false); onOrderPlaced(order); }} />}
     </>
   );
 }
@@ -745,7 +772,7 @@ function BakeryAssistant({ products, onAdd, onOpenMenu, onOpenTrack }) {
   </div>;
 }
 
-function Checkout({ cart, addons = [], addonsTotal = 0, total, currentCustomer, operations, syncing, onRetrySync, onClose, onSuccess }) {
+function Checkout({ cart, addons = [], addonsTotal = 0, total, currentCustomer, operations, syncing, onRetrySync, onToggleAddon, onClose, onSuccess }) {
   const safeOperations = operations || fallbackOperations;
   const initialFulfillment = safeOperations.pickupEnabled ? "pickup" : "delivery";
   const [form, setForm] = useState({
@@ -834,12 +861,28 @@ function Checkout({ cart, addons = [], addonsTotal = 0, total, currentCustomer, 
         {!syncing && <button type="button" className="text-action" onClick={onRetrySync}><RefreshCw size={14} /> Retry</button>}
       </div>
     )}
+    <div className="customize-card">
+      <div className="customize-card-heading"><CakeSlice size={16} /> <span>Customize your cake</span></div>
+      <div className="customize-row">
+        <span className="customize-label">Occasion</span>
+        <div className="occasion-chip-row">{OCCASION_OPTIONS.map(({ id, label, Icon }) => <button type="button" key={id} className={`occasion-chip ${form.occasion === id ? "active" : ""}`} onClick={() => set("occasion", id)}><Icon size={14} /> {label}</button>)}</div>
+      </div>
+      <div className="customize-row">
+        <span className="customize-label">Cake style</span>
+        <div className="style-toggle-row">
+          <button type="button" className={`style-toggle ${form.eggPreference === "eggless" ? "active" : ""}`} onClick={() => set("eggPreference", "eggless")}>100% Eggless</button>
+          <button type="button" className={`style-toggle ${form.eggPreference === "regular" ? "active" : ""}`} onClick={() => set("eggPreference", "regular")}>Classic (With Egg)</button>
+        </div>
+      </div>
+      <label className="customize-message">Message on the cake <span>(optional)</span><input maxLength="80" value={form.cakeMessage} onChange={(event) => set("cakeMessage", event.target.value)} placeholder="e.g. Happy Birthday Aarav" /></label>
+      {onToggleAddon && <div className="customize-row">
+        <span className="customize-label">Candles, knife &amp; extras <small>(optional add-ons)</small></span>
+        <div className="cart-addon-list">{celebrationAddons.map((addon) => { const active = addons.includes(addon.id); return <button type="button" key={addon.id} className={`cart-addon-chip ${active ? "active" : ""}`} onClick={() => onToggleAddon(addon.id)}><span className="cart-addon-name">{active ? <Check size={14} /> : <Plus size={14} />} {active ? "With" : "Without"} {addon.label}</span><b>+{money(addon.price)}</b></button>; })}</div>
+      </div>}
+    </div>
     <div className="form-grid">
       <label>Your name<input required minLength="2" maxLength="100" value={form.name} onChange={(event) => set("name", event.target.value)} placeholder="The name we should know" /></label>
       <label>Phone number<input required minLength="7" maxLength="25" value={form.phone} onChange={(event) => set("phone", event.target.value)} placeholder="+91" /></label>
-      <label>Cake style<select value={form.eggPreference} onChange={(event) => set("eggPreference", event.target.value)}><option value="eggless">100% Eggless</option><option value="regular">Classic (With Egg)</option></select></label>
-      <label>Occasion<select value={form.occasion} onChange={(event) => set("occasion", event.target.value)}><option value="Birthday">Birthday</option><option value="Anniversary">Anniversary</option><option value="Kids Celebration">Kids Celebration</option><option value="Thank You / Gift">Thank You / Gift</option><option value="Other">Other</option></select></label>
-      <label className="form-span">Message on the cake <span>(optional)</span><input maxLength="80" value={form.cakeMessage} onChange={(event) => set("cakeMessage", event.target.value)} placeholder="e.g. Happy Birthday Aarav" /></label>
       <label className="form-span">Email <span>(optional)</span><input type="email" value={form.email} onChange={(event) => set("email", event.target.value)} placeholder="you@example.com" /></label>
       <label>How would you like it?<select value={form.fulfillment} onChange={(event) => set("fulfillment", event.target.value)}>{safeOperations.pickupEnabled && <option value="pickup">I'll pick it up</option>}{deliveryAvailable && <option value="delivery">I'd like delivery</option>}</select></label>
       <label>Pay at the bakery<select value={form.paymentMethod} onChange={(event) => set("paymentMethod", event.target.value)}><option value="upi">UPI</option><option value="cash">Cash</option></select></label>
